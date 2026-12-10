@@ -25,8 +25,8 @@ diff --git a/pcm_pipewire.c b/pcm_pipewire.c
 index 96456c7..a51962b 100644
 --- a/pcm_pipewire.c
 +++ b/pcm_pipewire.c
-@@ -55,6 +55,8 @@ typedef struct {
- 	unsigned int xrun_detected:1;
+@@ -54,6 +54,8 @@ typedef struct {
+ 	unsigned int draining:1;
  	unsigned int hw_params_changed:1;
  	unsigned int negotiated:1;
 +	unsigned int aux_channels:1;
@@ -34,16 +34,16 @@ index 96456c7..a51962b 100644
  
  	snd_pcm_uframes_t hw_ptr;
  	snd_pcm_uframes_t boundary;
-@@ -568,7 +570,7 @@ static int snd_pcm_pipewire_prepare(snd_pcm_ioplug_t *io)
+@@ -578,7 +580,7 @@ static int snd_pcm_pipewire_prepare(snd_pcm_ioplug_t *io)
  				io->stream == SND_PCM_STREAM_PLAYBACK ?
  				PW_DIRECTION_OUTPUT :
  				PW_DIRECTION_INPUT,
 -				PW_ID_ANY,
 +				pw->target_id,
+ 				PW_STREAM_FLAG_INACTIVE |
  				PW_STREAM_FLAG_AUTOCONNECT |
  				PW_STREAM_FLAG_MAP_BUFFERS |
- 				PW_STREAM_FLAG_RT_PROCESS,
-@@ -771,7 +773,15 @@ static int snd_pcm_pipewire_hw_params(snd_pcm_ioplug_t * io,
+@@ -786,7 +788,15 @@ static int snd_pcm_pipewire_hw_params(snd_pcm_ioplug_t * io,
  	case SPA_MEDIA_SUBTYPE_raw:
  		pw->requested.info.raw.channels = io->channels;
  		pw->requested.info.raw.rate = io->rate;
@@ -60,7 +60,7 @@ index 96456c7..a51962b 100644
  		fmt_str = spa_type_audio_format_to_short_name(pw->requested.info.raw.format);
  		pw->format = pw->requested;
  		break;
-@@ -1265,6 +1275,15 @@ static int snd_pcm_pipewire_open(snd_pcm_t **pcmp,
+@@ -1295,6 +1305,15 @@ static int snd_pcm_pipewire_open(snd_pcm_t **pcmp,
  	if (!pw)
  		return -ENOMEM;
  
@@ -76,7 +76,7 @@ index 96456c7..a51962b 100644
  	pw->props = props;
  	pw->fd = -1;
  	pw->io.poll_fd = -1;
-@@ -1435,6 +1454,20 @@ SND_PCM_PLUGIN_DEFINE_FUNC(pipewire)
+@@ -1470,6 +1489,20 @@ SND_PCM_PLUGIN_DEFINE_FUNC(pipewire)
  					pw_properties_set(props, PW_KEY_TARGET_OBJECT, str);
  			continue;
  		}

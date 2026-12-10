@@ -108,7 +108,7 @@ https://github.com/GloriousEggroll/proton-ge-custom/issues/847
  /* call the driver init entry point */
  static NTSTATUS WINAPI init_driver( DRIVER_OBJECT *driver_object, UNICODE_STRING *keyname )
  {
-@@ -4445,7 +4457,11 @@
+@@ -5376,7 +5388,11 @@
      TRACE_(relay)( "\1Call driver init %p (obj=%p,str=%s)\n",
                     driver_object->DriverInit, driver_object, wine_dbgstr_w(keyname->Buffer) );
  
@@ -117,6 +117,6 @@ https://github.com/GloriousEggroll/proton-ge-custom/issues/847
 +#else
      status = driver_object->DriverInit( driver_object, keyname );
 +#endif
- 
-     TRACE_(relay)( "\1Ret  driver init %p (obj=%p,str=%s) retval=%08lx\n",
-                    driver_object->DriverInit, driver_object, wine_dbgstr_w(keyname->Buffer), status );
+     if (!status)
+     {
+         DEVICE_OBJECT *dev;

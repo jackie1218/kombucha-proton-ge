@@ -820,20 +820,6 @@ index ad9e1d869b5..0d7f10a87f1 100644
  } hwnd_dmabuf_host_caps_t;
  
  #define HWND_DMABUF_TRANCHE_FLAG_SCANOUT       0x1
-diff --git a/include/wine/server_protocol.h b/include/wine/server_protocol.h
-index ab69241fc03..b3ed8f8eb82 100644
---- a/include/wine/server_protocol.h
-+++ b/include/wine/server_protocol.h
-@@ -279,6 +279,9 @@ enum hwnd_dmabuf_status
- #define HWND_DMABUF_RELEASE_ORPHANED      0x00000008
- #define HWND_DMABUF_RELEASE_CACHED        0x00000010
- 
-+#define HWND_DMABUF_RELEASE_CONSUMER_ACTIVE    0x00000020
-+#define HWND_DMABUF_RELEASE_CONSUMER_SUSPENDED 0x00000040
-+
- 
- /* image_id names a dmabuf slot whose backing store stays valid until its release
-  * token returns. The consumer may cache and reuse the wl_buffer for that slot.
 diff --git a/server/protocol.def b/server/protocol.def
 index a65ef9270ed..24603ad5eb1 100644
 --- a/server/protocol.def

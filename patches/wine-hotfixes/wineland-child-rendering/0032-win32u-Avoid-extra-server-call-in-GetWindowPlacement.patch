@@ -64,27 +64,6 @@ index f7dacc2b2c9..27e6bc94e9c 100644
      }
  
      /* update the placement according to the current style */
-diff --git a/include/wine/server_protocol.h b/include/wine/server_protocol.h
-index f088234b3c4..668cb71bcfc 100644
---- a/include/wine/server_protocol.h
-+++ b/include/wine/server_protocol.h
-@@ -3874,6 +3874,8 @@ struct get_window_rectangles_reply
-     struct reply_header __header;
-     struct rectangle window;
-     struct rectangle client;
-+    unsigned int     style;
-+    char __pad_44[4];
- };
- enum coords_relative
- {
-@@ -7439,6 +7441,6 @@ union generic_reply
-     struct hwnd_dmabuf_release_channel_reply hwnd_dmabuf_release_channel_reply;
- };
- 
--#define SERVER_PROTOCOL_VERSION 934
-+#define SERVER_PROTOCOL_VERSION 935
- 
- #endif /* __WINE_WINE_SERVER_PROTOCOL_H */
 diff --git a/server/protocol.def b/server/protocol.def
 index 6adacafd976..fc14ac41f9e 100644
 --- a/server/protocol.def
@@ -97,32 +76,6 @@ index 6adacafd976..fc14ac41f9e 100644
  @END
  enum coords_relative
  {
-diff --git a/server/request_handlers.h b/server/request_handlers.h
-index 31df453cf46..c3eee88625e 100644
---- a/server/request_handlers.h
-+++ b/server/request_handlers.h
-@@ -1624,7 +1624,8 @@ C_ASSERT( offsetof(struct get_window_rectangles_request, dpi) == 20 );
- C_ASSERT( sizeof(struct get_window_rectangles_request) == 24 );
- C_ASSERT( offsetof(struct get_window_rectangles_reply, window) == 8 );
- C_ASSERT( offsetof(struct get_window_rectangles_reply, client) == 24 );
--C_ASSERT( sizeof(struct get_window_rectangles_reply) == 40 );
-+C_ASSERT( offsetof(struct get_window_rectangles_reply, style) == 40 );
-+C_ASSERT( sizeof(struct get_window_rectangles_reply) == 48 );
- C_ASSERT( offsetof(struct get_window_text_request, handle) == 12 );
- C_ASSERT( sizeof(struct get_window_text_request) == 16 );
- C_ASSERT( offsetof(struct get_window_text_reply, length) == 8 );
-diff --git a/server/request_trace.h b/server/request_trace.h
-index 00c97eda2d3..f19018906b2 100644
---- a/server/request_trace.h
-+++ b/server/request_trace.h
-@@ -1912,6 +1912,7 @@ static void dump_get_window_rectangles_reply( const struct get_window_rectangles
- {
-     dump_rectangle( " window=", &req->window );
-     dump_rectangle( ", client=", &req->client );
-+    fprintf( stderr, ", style=%08x", req->style );
- }
- 
- static void dump_get_window_text_request( const struct get_window_text_request *req )
 diff --git a/server/window.c b/server/window.c
 index b4f0627bc7b..e069fc9db0e 100644
 --- a/server/window.c

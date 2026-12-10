@@ -171,38 +171,50 @@ apply_all_in_dir() {
 
     echo "WINE: -STAGING- applying staging patches"
 
-    ../wine-staging/staging/patchinstall.py DESTDIR="." --all --no-autoconf\
+    ../wine-staging/staging/patchinstall.py DESTDIR="." --all --no-autoconf --ignore-missing \
     -W server-Signal_Thread \
     -W server-Stored_ACLs \
     -W server-File_Permissions \
     -W kernel32-CopyFileEx \
     -W dbghelp-Debug_Symbols \
     -W version-VerQueryValue \
-    -W mf_http_support \
     -W ntdll-Serial_Port_Detection \
     -W server-PeekMessage \
     -W msxml3-FreeThreadedXMLHTTP60 \
-    -W ntdll-ForceBottomUpAlloc \
     -W ntdll-NtDevicePath \
-    -W user32-rawinput-mouse \
     -W user32-recursive-activation \
     -W d3dx9_36-D3DXStubs \
     -W wined3d-zero-inf-shaders \
     -W ntdll-RtlQueryPackageIdentity \
     -W vkd3d-latest \
     -W loader-KeyboardLayouts \
-    -W ntdll-Syscall_Emulation \
-    -W ntdll_reg_flush \
     -W ntdll-Hide_Wine_Exports \
     -W kernel32-Debugger \
     -W ntdll-ext4-case-folder \
     -W winex11-Window_Style \
     -W wininet-Cleanup \
-    -W wintrust-WTHelperGetProvCertFromChain \
-    -W winex11-ime-check-thread-data \
-    -W winex11-Fixed-scancodes \
     -W winedevice-Default_Drivers \
-    -W Staging
+    -W Staging \
+    -W comdlg32-lpstrFileTitle \
+    -W dcomp-DCompositionCreateDevice2 \
+    -W ddraw-GetPickRecords \
+    -W inkobj_various \
+    -W mmdevapi_dualsense \
+    -W mountmgr-DosDevices \
+    -W mshtml-adobe \
+    -W msxml3-whitespace \
+    -W msxml3-write_out_doc \
+    -W odbc32-fixes \
+    -W riched20-IText_Interface \
+    -W service_check_arch \
+    -W shell32-Toolbar_Bitmaps \
+    -W user32-DM_SETDEFID \
+    -W wbemdisp-ISWbemObject-Invoke \
+    -W win32u-setprocess \
+    -W windows_storagefile \
+    -W winedbg-Process_Arguments \
+    -W winemac.drv-no-flicker-patch \
+    -W ws2_32-af_unix
 
     # Manual sets use GE-rebased copies where their context overlaps our earlier patches.
     # A detailed list of why the above patches are disabled is listed below:
@@ -288,17 +300,14 @@ apply_all_in_dir() {
     echo "WINE: -STAGING- winex11-Fixed-scancodes manually applied"
     apply_all_in_dir "../patches/wine-hotfixes/wine-staging/winex11-Fixed-scancodes/"
 
-    echo "WINE: -STAGING- comctl32_animate_avi cleanup -Werror"
-    apply_all_in_dir "../patches/wine-hotfixes/wine-staging/comctl32_animate_avi/"
+    # comctl32_animate_avi -Werror fixup is already in wine-staging v12.0-rc1
 
     echo "WINE: -STAGING- d3drm-starwars cleanup -Werror"
     apply_all_in_dir "../patches/wine-hotfixes/wine-staging/d3drm-starwars/"
 
-    echo "WINE: -STAGING- windowscodecs-TIFF_Support cleanup -Werror"
-    apply_all_in_dir "../patches/wine-hotfixes/wine-staging/windowscodecs-TIFF_Support/"
+    # windowscodecs-TIFF_Support -Werror fixup is already in wine-staging v12.0-rc1
 
-    echo "WINE: -STAGING- mmsystem.dll16-MIDIHDR_Refcount cleanup -Werror"
-    apply_all_in_dir "../patches/wine-hotfixes/wine-staging/mmsystem.dll16-MIDIHDR_Refcount/"
+    # mmsystem.dll16-MIDIHDR_Refcount -Werror fixup is already in wine-staging v12.0-rc1
 
 
 ### END WINE STAGING APPLY SECTION ###
@@ -516,8 +525,7 @@ apply_all_in_dir() {
     echo "WINE: -PENDING- RegGetValueW dwFlags hotfix (R.E.A.L VR mod)"
     apply_patch "../patches/wine-hotfixes/pending/registry_RRF_RT_REG_SZ-RRF_RT_REG_EXPAND_SZ.patch"
 
-    echo "WINE: -PENDING- ncrypt: NCryptDecrypt implementation (PSN Login for Ghost of Tsushima)"
-    apply_patch "../patches/wine-hotfixes/pending/NCryptDecrypt_implementation.patch"
+    # NCryptDecrypt is already implemented in kombucha-proton
 
     # https://github.com/GloriousEggroll/proton-ge-custom/issues/433
     echo "WINE: -PENDING- add Duet Knight Abyss fixes"
@@ -681,7 +689,7 @@ apply_all_in_dir() {
 
     # https://github.com/GloriousEggroll/proton-ge-custom/issues/521
     echo "WINE: -GAME FIXES- dsound: keep the high quality resampler for any number of buffers (BGM crackles after voice lines in Liarsoft codeX RScript games)"
-    apply_patch "../patches/wine-hotfixes/pending/dsound-keep-hq-resampler-for-any-buffer-count.patch"
+    # dsound-keep-hq-resampler-for-any-buffer-count.patch is unneeded: dsound-Fast_Mixer was removed in wine-staging v12.0-rc1
 
     # https://github.com/GloriousEggroll/proton-ge-custom/issues/881
     echo "WINE: -HOTFIX- win32u: defer destroying NVIDIA Wayland host Vulkan instances while another is alive (NVIDIA driver clears its global libwayland table, EA app crash on winewayland)"
@@ -690,7 +698,7 @@ apply_all_in_dir() {
     # https://bugs.winehq.org/show_bug.cgi?id=60417
     # https://bugs.winehq.org/show_bug.cgi?id=60524
     echo "WINE: -PENDING- server: abandon an ntsync mutex whose handle was closed while it was owned or in use"
-    apply_patch "../patches/wine-hotfixes/pending/server-keep-owned-ntsync-mutex-until-owner-releases-or-dies.patch"
+    # server-keep-owned-ntsync-mutex-until-owner-releases-or-dies.patch is already in kombucha-proton
     apply_patch "../patches/wine-hotfixes/pending/server-keep-in-process-mutex-closed-while-in-use.patch"
     apply_patch "../patches/wine-hotfixes/pending/kernel32-tests-abandon-mutex-acquired-after-close.patch"
 
@@ -744,8 +752,7 @@ apply_all_in_dir() {
     # Le Mans Ultimate VR loads a .cur cursor through D3DX (#944)
     apply_patch "../patches/wine-hotfixes/pending/d3dx-cur-ico-loading-for-le-mans-ultimate.patch"
     apply_patch "../patches/wine-hotfixes/pending/d3dx-cur-ico-bounds-and-cursor-alpha-for-le-mans-ultimate.patch"
-    # Le Mans Ultimate: online key derivation and wheel reconnection (#777, #944)
-    apply_patch "../patches/wine-hotfixes/pending/bcrypt-kdf-secret-append-for-le-mans-ultimate.patch"
+    # Le Mans Ultimate: online key derivation (KDF_SECRET_APPEND already in kombucha-proton) and wheel reconnection (#777, #944)
     apply_patch "../patches/wine-hotfixes/pending/dinput-find-hotplugged-devices-for-le-mans-ultimate.patch"
     # RPG Maker games and others: MIDI music was silent without a user-run synth (#949)
     apply_patch "../patches/wine-hotfixes/pending/winemidisynth-add-software-synth-for-midi-output.patch"
@@ -824,7 +831,7 @@ apply_all_in_dir() {
     apply_patch "../patches/wine-hotfixes/pending/kernelbase-optionally-hide-wine-exports-from-the-gameinput-redistributable.patch"
     apply_patch "../patches/wine-hotfixes/pending/hidclass-set-the-hid-device-interface-properties.patch"
     apply_patch "../patches/wine-hotfixes/pending/hid-fill-the-reserved-notrange-fields-of-button-and-value-caps.patch"
-    apply_patch "../patches/wine-hotfixes/pending/cfgmgr32-return-the-full-device-instance-id-for-devnodes.patch"
+    # cfgmgr32-return-the-full-device-instance-id-for-devnodes.patch is already in kombucha-proton
     apply_patch "../patches/wine-hotfixes/pending/cfgmgr32-implement-devpkey-name-for-devnodes.patch"
 
     # https://github.com/GloriousEggroll/proton-ge-custom/issues/975
@@ -896,7 +903,7 @@ apply_all_in_dir() {
 
     # https://bugs.winehq.org/show_bug.cgi?id=60864 https://bugs.winehq.org/show_bug.cgi?id=60863
     echo "WINE: -MCIAVI32- don't resize the window if the width and height are zero"
-    apply_patch "../patches/wine-hotfixes/pending/mciavi32-dont-resize-window-if-width-height-are-zero.patch"
+    # mciavi32-dont-resize-window-if-width-height-are-zero.patch is already in wine-staging v12.0-rc1
 
     echo "WINE: -VIDEO- iyuv_32, winedmo: decode YVU9 video (Close Combat videos without icodecs)"
     apply_patch "../patches/wine-hotfixes/pending/iyuv_32-winedmo-decode-yvu9-video.patch"

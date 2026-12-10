@@ -294,15 +294,16 @@ index ab463c2..41a1b1a 100644
      if (res) return res;
  
      offset.QuadPart = offset_ptr ? offset_ptr->QuadPart : 0;
-@@ -3784,7 +3789,7 @@ static unsigned int virtual_map_section( HANDLE handle, PVOID *addr_ptr, ULONG_P
-             NtCurrentTeb64()->Tib.ArbitraryUserPointer = PtrToUlong(NtCurrentTeb()->Tib.ArbitraryUserPointer);
-         }
-         /* check if we can replace that mapping with the builtin */
--        res = load_builtin( image_info, &nt_name, &exp_name, machine, &info,
-+        res = load_builtin( image_info, &nt_name, &exp_name, version_res, version_len, machine, &info,
-                             addr_ptr, size_ptr, limit_low, limit_high, offset.QuadPart );
-         if (res == STATUS_IMAGE_ALREADY_LOADED)
-             res = virtual_map_image( handle, addr_ptr, size_ptr, shared_file, limit_low, limit_high,
+@@ -4221,7 +4226,7 @@ static unsigned int virtual_map_section( HANDLE handle, PVOID *addr_ptr, ULONG_P
+         else
+         {
+             /* check if we can replace that mapping with the builtin */
+-            res = load_builtin( image_info, &nt_name, &exp_name, machine, &info,
+-                                addr_ptr, size_ptr, limit_low, limit_high, offset.QuadPart );
++            res = load_builtin( image_info, &nt_name, &exp_name, version_res, version_len, machine, &info,
++                                addr_ptr, size_ptr, limit_low, limit_high, offset.QuadPart );
+             if (res == STATUS_IMAGE_ALREADY_LOADED)
+                 res = virtual_map_image( handle, addr_ptr, size_ptr, shared_file, limit_low, limit_high,
 @@ -4043,12 +4048,14 @@ NTSTATUS virtual_map_builtin_module( HANDLE mapping, void **module, SIZE_T *size
      unsigned int sec_flags;
      HANDLE shared_file;
@@ -343,24 +344,6 @@ index ab463c2..41a1b1a 100644
                             module, size, limit_low, limit_high, 0 );
      if (status == STATUS_IMAGE_ALREADY_LOADED)
      {
-diff --git a/include/wine/server_protocol.h b/include/wine/server_protocol.h
-index 83f79e2..f6b904a 100644
---- a/include/wine/server_protocol.h
-+++ b/include/wine/server_protocol.h
-@@ -2321,10 +2321,13 @@ struct get_mapping_info_reply
-     unsigned int flags;
-     obj_handle_t shared_file;
-     data_size_t  name_len;
-+    data_size_t  ver_len;
-     data_size_t  total;
-     /* VARARG(image,pe_image_info); */
-+    /* VARARG(version,version_res,ver_len); */
-     /* VARARG(name,unicode_str,name_len); */
-     /* VARARG(exp_name,string); */
-+    char __pad_36[4];
- };
- 
- 
 diff --git a/server/mapping.c b/server/mapping.c
 index e38acf4..a49cfce 100644
 --- a/server/mapping.c
@@ -557,45 +540,6 @@ index 65ef077..e7a8a3b 100644
      VARARG(name,unicode_str,name_len);  /* filename for SEC_IMAGE mappings */
      VARARG(exp_name,string);    /* exported name for SEC_IMAGE mappings */
  @END
-diff --git a/server/request_handlers.h b/server/request_handlers.h
-index eb40a3c..6138360 100644
---- a/server/request_handlers.h
-+++ b/server/request_handlers.h
-@@ -1124,8 +1124,9 @@ C_ASSERT( offsetof(struct get_mapping_info_reply, size) == 8 );
- C_ASSERT( offsetof(struct get_mapping_info_reply, flags) == 16 );
- C_ASSERT( offsetof(struct get_mapping_info_reply, shared_file) == 20 );
- C_ASSERT( offsetof(struct get_mapping_info_reply, name_len) == 24 );
--C_ASSERT( offsetof(struct get_mapping_info_reply, total) == 28 );
--C_ASSERT( sizeof(struct get_mapping_info_reply) == 32 );
-+C_ASSERT( offsetof(struct get_mapping_info_reply, ver_len) == 28 );
-+C_ASSERT( offsetof(struct get_mapping_info_reply, total) == 32 );
-+C_ASSERT( sizeof(struct get_mapping_info_reply) == 40 );
- C_ASSERT( offsetof(struct get_image_map_address_request, handle) == 12 );
- C_ASSERT( sizeof(struct get_image_map_address_request) == 16 );
- C_ASSERT( offsetof(struct get_image_map_address_reply, addr) == 8 );
-diff --git a/server/request_trace.h b/server/request_trace.h
-index e1810f8..b0b7c1d 100644
---- a/server/request_trace.h
-+++ b/server/request_trace.h
-@@ -55,6 +55,7 @@ static void dump_varargs_unicode_str( const char *prefix, data_size_t size );
- static void dump_varargs_unicode_strings( const char *prefix, data_size_t size );
- static void dump_varargs_user_handles( const char *prefix, data_size_t size );
- static void dump_varargs_ushorts( const char *prefix, data_size_t size );
-+static void dump_varargs_version_res( const char *prefix, data_size_t size );
- 
- static const void *cur_data;
- static data_size_t cur_size;
-@@ -892,8 +893,10 @@ static void dump_get_mapping_info_reply( const struct get_mapping_info_reply *re
-     fprintf( stderr, ", flags=%08x", req->flags );
-     fprintf( stderr, ", shared_file=%04x", req->shared_file );
-     fprintf( stderr, ", name_len=%u", req->name_len );
-+    fprintf( stderr, ", ver_len=%u", req->ver_len );
-     fprintf( stderr, ", total=%u", req->total );
-     dump_varargs_pe_image_info( ", image=", cur_size );
-+    dump_varargs_version_res( ", version=", min( cur_size, req->ver_len ));
-     dump_varargs_unicode_str( ", name=", min( cur_size, req->name_len ));
-     dump_varargs_string( ", exp_name=", cur_size );
- }
 diff --git a/server/trace.c b/server/trace.c
 index f5bb999..2354fb6 100644
 --- a/server/trace.c

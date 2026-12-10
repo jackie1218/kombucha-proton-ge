@@ -56,10 +56,10 @@ diff --git a/configure.ac b/configure.ac
 index 62738d99cd1760faf2b9be160af742e1c89a2222..e7723ab8ad3e358d4249889582a3fc0717830b29 100644
 --- a/configure.ac
 +++ b/configure.ac
-@@ -3190,6 +3190,7 @@ WINE_CONFIG_MAKEFILE(dlls/rsabase)
- WINE_CONFIG_MAKEFILE(dlls/rsaenh)
+@@ -3231,6 +3231,7 @@ WINE_CONFIG_MAKEFILE(dlls/rsabase)
  WINE_CONFIG_MAKEFILE(dlls/rsaenh/tests)
  WINE_CONFIG_MAKEFILE(dlls/rstrtmgr)
+ WINE_CONFIG_MAKEFILE(dlls/rstrtmgr/tests)
 +WINE_CONFIG_MAKEFILE(dlls/rsx)
  WINE_CONFIG_MAKEFILE(dlls/rtutils)
  WINE_CONFIG_MAKEFILE(dlls/rtworkq)

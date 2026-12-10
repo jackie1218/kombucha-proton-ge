@@ -29,12 +29,12 @@ index 630c2a460f8..b8ada12063e 100644
      abort_thread( 0 );
  }
  
-@@ -2208,7 +2209,11 @@ static void usr1_handler( int signal, siginfo_t *siginfo, void *sigcontext )
- 
+@@ -2383,7 +2384,11 @@ static void usr1_handler( int signal, siginfo_t *siginfo, void *sigcontext )
      init_handler( sigcontext );
  
+     data->jmp_buf = NULL;
 -    if (is_inside_syscall( ESP_sig(ucontext) ))
-+    if (ntdll_get_thread_data()->system_thread)
++    if (data->system_thread)
 +    {
 +        server_select( NULL, 0, SELECT_INTERRUPTIBLE, 0, NULL, NULL );
 +    }

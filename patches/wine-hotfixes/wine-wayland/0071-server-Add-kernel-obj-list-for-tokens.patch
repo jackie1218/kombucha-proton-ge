@@ -50,10 +50,11 @@ index b75a589a834..6181d2f775a 100644
  static int token_set_sd( struct object *obj, const struct security_descriptor *sd,
                           unsigned int set_info )
  {
-@@ -518,6 +526,7 @@ static struct token *create_token( unsigned int primary, unsigned int session_id
-             allocate_luid( &token->modified_id );
+@@ -627,7 +627,8 @@ static struct token *create_token( unsigned int primary, unsigned int session_id
          list_init( &token->privileges );
          list_init( &token->groups );
+         list_init( &token->restricted_sids );
+         list_init( &token->capabilities );
 +        list_init( &token->kernel_object );
          token->primary = primary;
          token->session_id = session_id;

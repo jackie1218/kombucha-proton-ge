@@ -21018,7 +21018,7 @@ deleted file mode 100644
 index 9857a0ff5072f19cb790be9910e680d3577d93dd..0000000000000000000000000000000000000000
 --- a/dlls/winegstreamer/media-converter/audioconvbin.c
 +++ /dev/null
-@@ -1,148 +0,0 @@
+@@ -1,149 +0,0 @@
 -/*
 - * Copyright 2024 Ziqing Hui for CodeWeavers
 - *
@@ -21100,6 +21100,7 @@ index 9857a0ff5072f19cb790be9910e680d3577d93dd..00000000000000000000000000000000
 -        {
 -            rate_caps = gst_caps_new_simple("audio/x-raw", "rate", G_TYPE_INT, override_rate, NULL);
 -            g_object_set(bin->caps_setter, "caps", rate_caps, NULL);
+-            gst_caps_unref(rate_caps);
 -        }
 -        else
 -        {

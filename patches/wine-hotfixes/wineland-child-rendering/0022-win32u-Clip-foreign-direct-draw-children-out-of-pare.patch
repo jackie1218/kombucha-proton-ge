@@ -171,18 +171,6 @@ index 941fb6491cf6c21b4b8d7e7aa8667d3a8a890e6f..aa71363c1f579c0ab386c8d769ff422e
      WM_WINE_FIRST_DRIVER_MSG = 0x80001000,  /* range of messages reserved for the USER driver */
      WM_WINE_CLIPCURSOR = 0x80001ff0, /* internal driver notification messages */
      WM_WINE_SETCURSOR,
-diff --git a/include/wine/server_protocol.h b/include/wine/server_protocol.h
-index 00e43231f93fd76bcad814c5677b781c30e161bb..b735b8e759112b45ee260178c1f8fdb0fdd5bfad 100644
---- a/include/wine/server_protocol.h
-+++ b/include/wine/server_protocol.h
-@@ -3850,6 +3850,7 @@ struct set_window_pos_reply
- #define SET_WINPOS_PAINT_SURFACE    0x01
- #define SET_WINPOS_PIXEL_FORMAT     0x02
- #define SET_WINPOS_LAYERED_WINDOW   0x04
-+#define SET_WINPOS_CLIP_CLIENT      0x08
- 
- 
- struct get_window_rectangles_request
 diff --git a/server/protocol.def b/server/protocol.def
 index dcf738f0a87d24fa1d16fc9b003c683aaeb18c53..1b6e6adcf9aaa27dfe681d86692e14a1522d48af 100644
 --- a/server/protocol.def

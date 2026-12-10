@@ -14,20 +14,6 @@ diff --git a/server/thread.c b/server/thread.c
 index a3eaf221359..5c873b2af81 100644
 --- a/server/thread.c
 +++ b/server/thread.c
-@@ -2171,6 +2171,13 @@ DECL_HANDLER(queue_apc)
-             return;
-         }
-         thread = get_thread_from_handle( req->handle, THREAD_SET_CONTEXT );
-+        if (thread && thread->is_system)
-+        {
-+            release_object( apc );
-+            release_object( thread );
-+            set_error( STATUS_ACCESS_DENIED );
-+            return;
-+        }
-         if (thread && call && call->user.flags & SERVER_USER_APC_SPECIAL && is_wow64_process( thread->process ))
-         {
-             release_object( apc );
 @@ -2303,6 +2310,8 @@ DECL_HANDLER(get_thread_context)
          if (!(thread = get_thread_from_handle( req->handle, THREAD_GET_CONTEXT ))) return;
          if (req->machine != native_machine && req->machine != thread->process->machine)

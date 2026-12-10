@@ -24,13 +24,15 @@ index 17280b31847aa481156f97f9901ed04a65667e45..b27e795c16beb70a29ea4b0aa3941e05
      abort_thread(0);
  }
  
-@@ -1391,6 +1392,12 @@ static void usr1_handler( int signal, siginfo_t *siginfo, void *_sigcontext )
+@@ -1429,7 +1430,14 @@ static void usr1_handler( int signal, siginfo_t *siginfo, void *_sigcontext )
      extern const ULONG_PTR __wine_unix_call_dispatcher_kernel_stack_ptr;
      extern const ULONG_PTR __wine_unix_call_dispatcher_user_stack;
  
-+    if (ntdll_get_thread_data()->system_thread)
+     data->jmp_buf = NULL;
++    if (data->system_thread)
 +    {
 +        server_select( NULL, 0, SELECT_INTERRUPTIBLE, 0, NULL, NULL );
++        data->jmp_buf = prev_jmp_buf;
 +        return;
 +    }
 +

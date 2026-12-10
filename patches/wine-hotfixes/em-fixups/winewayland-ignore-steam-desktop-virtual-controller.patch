@@ -30,8 +30,8 @@ index ce5747338cf..2beee310aa2 100644
  #include "cfgmgr32_private.h"
  #include "initguid.h"
  #include "devpkey.h"
-@@ -224,9 +226,26 @@ static LSTATUS return_property_string( struct property *prop, const WCHAR *value
-     return return_property( prop, DEVPROP_TYPE_STRING, value, (wcslen( value ) + 1) * sizeof(WCHAR) );
+@@ -530,16 +532,35 @@ static LSTATUS return_property_string( struct property *prop, const WCHAR *value
+     return err;
  }
  
 +static BOOL is_disabled_steam_input_device( const WCHAR *path )
@@ -49,15 +49,24 @@ index ce5747338cf..2beee310aa2 100644
 +    return FALSE;
 +}
 +
- static LSTATUS enum_objects_size( HKEY hkey, const void *object, const WCHAR *path, UINT path_len, void *context )
+ static LSTATUS enum_objects_sizeW( HKEY hkey, const void *object, const WCHAR *path, UINT path_len, void *context )
  {
-     UINT *total = context;
+     ULONG *total = context;
 +
 +    if (is_disabled_steam_input_device( path )) return ERROR_SUCCESS;
-     *total += WideCharToMultiByte( CP_ACP, 0, path, path_len, NULL, 0, 0, 0 );
+     *total += path_len;
      return ERROR_SUCCESS;
  }
-@@ -241,6 +260,7 @@ static LSTATUS enum_objects_append( HKEY hkey, const void *object, const WCHAR *
+ 
+ static LSTATUS enum_objects_sizeA( HKEY hkey, const void *object, const WCHAR *path, UINT path_len, void *context )
+ {
+     ULONG *total = context;
++
++    if (is_disabled_steam_input_device( path )) return ERROR_SUCCESS;
+     *total += WideCharToMultiByte( CP_ACP, 0, path, path_len, NULL, 0, NULL, NULL );
+     return ERROR_SUCCESS;
+ }
+@@ -553,6 +574,7 @@ static LSTATUS enum_objects_append( HKEY hkey, const void *object, const WCHAR *
  {
      struct enum_objects_append_params *params = context;
  

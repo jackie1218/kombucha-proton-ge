@@ -29,12 +29,13 @@ index 0ddcf9ff26b..85e89c4e547 100644
      abort_thread( 0 );
  }
  
-@@ -2755,7 +2756,11 @@ static void usr1_handler( int signal, siginfo_t *siginfo, void *sigcontext )
- {
-     ucontext_t *ucontext = init_handler( sigcontext );
+@@ -3122,8 +3123,12 @@ static void usr1_handler( int signal, siginfo_t *siginfo, void *sigcontext )
+     struct ntdll_thread_data *data = ntdll_get_thread_data();
+     void *prev_jmp_buf = data->jmp_buf;
  
+     data->jmp_buf = NULL;
 -    if (is_inside_syscall( RSP_sig(ucontext) ))
-+    if (ntdll_get_thread_data()->system_thread)
++    if (data->system_thread)
 +    {
 +        server_select( NULL, 0, SELECT_INTERRUPTIBLE, 0, NULL, NULL );
 +    }
