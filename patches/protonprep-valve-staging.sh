@@ -1086,6 +1086,58 @@ apply_all_in_dir() {
     echo "WINE: -X11- winex11: sync lock key toggles when a window gains focus (StarCraft II ignored control group double-taps when NumLock was on at launch)"
     apply_patch "../patches/wine-hotfixes/pending/winex11-sync-lock-toggles-on-keymapnotify.patch"
 
+    # Remove unused static is_equal_sid() in ntdll/unix/security.c (-Werror=unused-function)
+    echo "WINE: -NTDLL- remove unused static is_equal_sid() helper"
+    apply_patch "../patches/wine-hotfixes/pending/ntdll-remove-unused-is-equal-sid.patch"
+
+    # Define WIN32_NO_STATUS after ntstatus.h in bcrypt, dnsapi, netapi32 (-Werror macro redefinition)
+    echo "WINE: -PENDING- define WIN32_NO_STATUS after ntstatus.h in bcrypt, dnsapi, netapi32"
+    apply_patch "../patches/wine-hotfixes/pending/wine-define-win32-no-status-after-ntstatus.patch"
+
+    # Add braces around SECURITY_NT_AUTHORITY in dismapi (-Werror=missing-braces)
+    echo "WINE: -PENDING- dismapi: add braces around SECURITY_NT_AUTHORITY initializer"
+    apply_patch "../patches/wine-hotfixes/pending/dismapi-add-braces-around-security-nt-authority.patch"
+
+    # Fix mismatched deallocator warnings in kernel32 GlobalReAlloc (-Werror=mismatched-dealloc)
+    echo "WINE: -PENDING- kernel32: fix mismatched deallocator warnings in GlobalReAlloc"
+    apply_patch "../patches/wine-hotfixes/pending/kernel32-fix-globalrealloc-mismatched-dealloc.patch"
+
+    # Fix 32-bit -Werror=type-limits in ncrypt dpapi_ng.c
+    echo "WINE: -PENDING- ncrypt: avoid -Werror=type-limits on 32-bit in dpapi_ng.c"
+    apply_patch "../patches/wine-hotfixes/pending/ncrypt-fix-dpapi-ng-type-limits.patch"
+
+    # Fix -Werror=maybe-uninitialized in mrmcorer pri.c
+    echo "WINE: -PENDING- mrmcorer: initialize temporary locals in parse_resmap_section"
+    apply_patch "../patches/wine-hotfixes/pending/mrmcorer-init-pri-read-locals.patch"
+
+    # Fix -Werror=pointer-sign in propsys propvar.c
+    echo "WINE: -PENDING- propsys: use signed char for VarI1From*() output parameter"
+    apply_patch "../patches/wine-hotfixes/pending/propsys-fix-vari1-pointer-sign.patch"
+
+    # Push/undef wcsncpy/strncpy around <wchar.h> in strsafe.h for Unix libs
+    echo "WINE: -PENDING- include/strsafe.h: push/undef wcsncpy around <wchar.h>"
+    apply_patch "../patches/wine-hotfixes/pending/strsafe-undef-wcsncpy-before-wchar.patch"
+
+    # Cap realloc byte sizes to PTRDIFF_MAX in windows.storage (-Werror=alloc-size-larger-than=)
+    echo "WINE: -PENDING- windows.storage: cap realloc byte sizes to PTRDIFF_MAX"
+    apply_patch "../patches/wine-hotfixes/pending/windows-storage-cap-alloc-to-ptrdiff-max.patch"
+
+    # Fix 64-bit -Werror=type-limits in bcrypt config.c
+    echo "WINE: -PENDING- bcrypt: avoid -Werror=type-limits on 64-bit in config.c"
+    apply_patch "../patches/wine-hotfixes/pending/bcrypt-fix-config-type-limits.patch"
+
+    # Fix 64-bit -Werror=type-limits against SIZE_MAX in dismapi and ws2_32
+    echo "WINE: -PENDING- dismapi, ws2_32: avoid 64-bit -Werror=type-limits against SIZE_MAX"
+    apply_patch "../patches/wine-hotfixes/pending/dismapi-ws2-32-fix-size-max-type-limits.patch"
+
+    # Fix 64-bit -Werror=type-limits against SIZE_MAX in dnsapi, rstrtmgr, and wevtapi
+    echo "WINE: -PENDING- dnsapi, rstrtmgr, wevtapi: avoid 64-bit -Werror=type-limits against SIZE_MAX"
+    apply_patch "../patches/wine-hotfixes/pending/dnsapi-wevtapi-rstrtmgr-fix-size-max-type-limits.patch"
+
+    # Fix 64-bit -Werror=type-limits against ~(SIZE_T)0 in logoncli, ncrypt, rometadata, samcli
+    echo "WINE: -PENDING- logoncli, ncrypt, rometadata, samcli: avoid 64-bit -Werror=type-limits"
+    apply_patch "../patches/wine-hotfixes/pending/kombucha-fix-64bit-size-t-type-limits.patch"
+
     echo "WINE: RUN AUTOCONF TOOLS/MAKE_REQUESTS"
     autoreconf -f
     ./tools/make_requests

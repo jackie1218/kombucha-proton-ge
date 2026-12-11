@@ -1,0 +1,108 @@
+From: Kombucha Build Fix <kombucha@local>
+Subject: [PATCH] dismapi,ws2_32: Avoid 64-bit -Werror=type-limits against SIZE_MAX
+
+On 64-bit targets widening a 32-bit int/UINT and comparing against
+SIZE_MAX / sizeof(...) is always false and fails with -Werror=type-limits.
+---
+ dlls/dismapi/dismapi.c |  8 ++++----
+ dlls/ws2_32/protocol.c | 12 ++++++------
+ 2 files changed, 10 insertions(+), 10 deletions(-)
+
+diff --git a/dlls/dismapi/dismapi.c b/dlls/dismapi/dismapi.c
+--- a/dlls/dismapi/dismapi.c
++++ b/dlls/dismapi/dismapi.c
+@@ -1186,7 +1186,7 @@ HRESULT WINAPI DismGetPackages(DismSession Session, DismPackage **Package, UINT
+         {
+             UINT nc = id_cap ? id_cap * 2 : 16;
+             ICbsIdentity **tmp;
+-            if ((id_cap && nc <= id_cap) || (SIZE_T)nc > SIZE_MAX / sizeof(*ids))
++            if ((id_cap && nc <= id_cap) || nc > UINT_MAX / sizeof(*ids))
+             {
+                 ICbsIdentity_Release(id);
+                 hr = E_OUTOFMEMORY;
+@@ -1318,7 +1318,7 @@ static HRESULT populate_package_info(ICbsPackage *pkg, DismPackageInfo *info)
+             {
+                 UINT nc = fcap ? fcap * 2 : 16;
+                 DismFeature *t;
+-                if ((fcap && nc <= fcap) || (SIZE_T)nc > SIZE_MAX / sizeof(*feats) ||
++                if ((fcap && nc <= fcap) || nc > UINT_MAX / sizeof(*feats) ||
+                     !(t = realloc(feats, (SIZE_T)nc * sizeof(*feats))))
+                 {
+                     ICbsUpdate_Release(u);
+@@ -1648,7 +1648,7 @@ HRESULT WINAPI DismGetFeatures(DismSession Session, const WCHAR *Identifier,
+         {
+             UINT nc = ucap ? ucap * 2 : 16;
+             ICbsUpdate **tmp;
+-            if ((ucap && nc <= ucap) || (SIZE_T)nc > SIZE_MAX / sizeof(*upds) ||
++            if ((ucap && nc <= ucap) || nc > UINT_MAX / sizeof(*upds) ||
+                 !(tmp = realloc(upds, (SIZE_T)nc * sizeof(*upds))))
+             {
+                 ICbsUpdate_Release(u);
+@@ -2063,7 +2063,7 @@ HRESULT WINAPI DismGetCapabilities(DismSession Session, DismCapability **Capabil
+         {
+             UINT nc = cap ? cap * 2 : 8;
+             ICbsCapability **tmp;
+-            if ((cap && nc <= cap) || (SIZE_T)nc > SIZE_MAX / sizeof(*caps) ||
++            if ((cap && nc <= cap) || nc > UINT_MAX / sizeof(*caps) ||
+                 !(tmp = realloc(caps, (SIZE_T)nc * sizeof(*caps))))
+             {
+                 ICbsCapability_Release(c);
+diff --git a/dlls/ws2_32/protocol.c b/dlls/ws2_32/protocol.c
+--- a/dlls/ws2_32/protocol.c
++++ b/dlls/ws2_32/protocol.c
+@@ -765,7 +765,7 @@ int WINAPI GetAddrInfoExA( const char *name, const char *servname, DWORD namespa
+     if (name)
+     {
+         int len = MultiByteToWideChar( CP_ACP, 0, name, -1, NULL, 0 );
+-        if (len <= 0 || (size_t)len > SIZE_MAX / sizeof(WCHAR) ||
++        if (len <= 0 ||
+             !(nameW = malloc( (size_t)len * sizeof(WCHAR) )))
+         {
+             SetLastError( WSA_NOT_ENOUGH_MEMORY );
+@@ -777,7 +777,7 @@ int WINAPI GetAddrInfoExA( const char *name, const char *servname, DWORD namespa
+     if (servname)
+     {
+         int len = MultiByteToWideChar( CP_ACP, 0, servname, -1, NULL, 0 );
+-        if (len <= 0 || (size_t)len > SIZE_MAX / sizeof(WCHAR) ||
++        if (len <= 0 ||
+             !(servnameW = malloc( (size_t)len * sizeof(WCHAR) )))
+         {
+             free( nameW );
+@@ -2622,7 +2622,7 @@ INT WINAPI WSALookupServiceBeginA( WSAQUERYSETA *query, DWORD flags, HANDLE *loo
+     if (query->lpszServiceInstanceName)
+     {
+         len = MultiByteToWideChar( CP_ACP, 0, query->lpszServiceInstanceName, -1, NULL, 0 );
+-        if (len <= 0 || (size_t)len > SIZE_MAX / sizeof(WCHAR) ||
++        if (len <= 0 ||
+             !(nameW = malloc( (size_t)len * sizeof(WCHAR) )) ||
+             !MultiByteToWideChar( CP_ACP, 0, query->lpszServiceInstanceName, -1, nameW, len ))
+             goto oom;
+@@ -2631,7 +2631,7 @@ INT WINAPI WSALookupServiceBeginA( WSAQUERYSETA *query, DWORD flags, HANDLE *loo
+     if (query->lpszComment)
+     {
+         len = MultiByteToWideChar( CP_ACP, 0, query->lpszComment, -1, NULL, 0 );
+-        if (len <= 0 || (size_t)len > SIZE_MAX / sizeof(WCHAR) ||
++        if (len <= 0 ||
+             !(commentW = malloc( (size_t)len * sizeof(WCHAR) )) ||
+             !MultiByteToWideChar( CP_ACP, 0, query->lpszComment, -1, commentW, len ))
+             goto oom;
+@@ -2640,7 +2640,7 @@ INT WINAPI WSALookupServiceBeginA( WSAQUERYSETA *query, DWORD flags, HANDLE *loo
+     if (query->lpszContext)
+     {
+         len = MultiByteToWideChar( CP_ACP, 0, query->lpszContext, -1, NULL, 0 );
+-        if (len <= 0 || (size_t)len > SIZE_MAX / sizeof(WCHAR) ||
++        if (len <= 0 ||
+             !(contextW = malloc( (size_t)len * sizeof(WCHAR) )) ||
+             !MultiByteToWideChar( CP_ACP, 0, query->lpszContext, -1, contextW, len ))
+             goto oom;
+@@ -2649,7 +2649,7 @@ INT WINAPI WSALookupServiceBeginA( WSAQUERYSETA *query, DWORD flags, HANDLE *loo
+     if (query->lpszQueryString)
+     {
+         len = MultiByteToWideChar( CP_ACP, 0, query->lpszQueryString, -1, NULL, 0 );
+-        if (len <= 0 || (size_t)len > SIZE_MAX / sizeof(WCHAR) ||
++        if (len <= 0 ||
+             !(qstrW = malloc( (size_t)len * sizeof(WCHAR) )) ||
+             !MultiByteToWideChar( CP_ACP, 0, query->lpszQueryString, -1, qstrW, len ))
+             goto oom;
+-- 
+2.43.0

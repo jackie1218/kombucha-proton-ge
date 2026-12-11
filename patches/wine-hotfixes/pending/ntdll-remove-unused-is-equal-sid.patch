@@ -1,0 +1,27 @@
+From: Kombucha Build Fix <kombucha@local>
+Subject: [PATCH] ntdll: Remove unused static is_equal_sid() helper
+
+Fixes -Werror=unused-function when building Wine with --enable-werror.
+---
+ dlls/ntdll/unix/security.c | 7 -------
+ 1 file changed, 7 deletions(-)
+
+diff --git a/dlls/ntdll/unix/security.c b/dlls/ntdll/unix/security.c
+--- a/dlls/ntdll/unix/security.c
++++ b/dlls/ntdll/unix/security.c
+@@ -36,13 +36,6 @@
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(ntdll);
+ 
+-static BOOL is_equal_sid( const SID *sid1, const SID *sid2 )
+-{
+-    size_t size1 = offsetof( SID, SubAuthority[sid1->SubAuthorityCount] );
+-    size_t size2 = offsetof( SID, SubAuthority[sid2->SubAuthorityCount] );
+-    return size1 == size2 && !memcmp( sid1, sid2, size1 );
+-}
+-
+ /***********************************************************************
+  *             NtCreateToken  (NTDLL.@)
+  */
+-- 
+2.43.0

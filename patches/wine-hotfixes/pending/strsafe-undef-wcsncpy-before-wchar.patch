@@ -1,0 +1,37 @@
+From: Kombucha Build Fix <kombucha@local>
+Subject: [PATCH] include/strsafe.h: Push/undef wcsncpy around <wchar.h>
+
+When Unix libraries (e.g. qcap/v4l.c, winegstreamer/wg_parser.c) include
+dshow.h, windows.h/winbase.h defines wcsncpy() as a poison macro before
+strsafe.h includes <wchar.h>, breaking glibc's wcsncpy declaration.
+---
+ include/strsafe.h | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/include/strsafe.h b/include/strsafe.h
+--- a/include/strsafe.h
++++ b/include/strsafe.h
+@@ -7,11 +7,21 @@
+ #define _STRSAFE_H_INCLUDED_
+ 
+ #include <stdio.h>
++#ifdef __WINESRC__
++#pragma push_macro("strncpy")
++#undef strncpy
++#pragma push_macro("wcsncpy")
++#undef wcsncpy
++#endif
+ #include <string.h>
+ #include <stdarg.h>
+ #include <specstrings.h>
+ 
+ #include <wchar.h>  /* needed for Unix build */
++#ifdef __WINESRC__
++#pragma pop_macro("wcsncpy")
++#pragma pop_macro("strncpy")
++#endif
+ 
+ #ifndef _HRESULT_DEFINED
+ #define _HRESULT_DEFINED
+-- 
+2.43.0

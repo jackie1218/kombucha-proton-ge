@@ -1,0 +1,40 @@
+From: Kombucha Build Fix <kombucha@local>
+Subject: [PATCH] propsys: Use signed char for VarI1From*() output parameter
+
+Fixes -Werror=pointer-sign when building Wine with --enable-werror.
+---
+ dlls/propsys/propvar.c | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/dlls/propsys/propvar.c b/dlls/propsys/propvar.c
+--- a/dlls/propsys/propvar.c
++++ b/dlls/propsys/propvar.c
+@@ -799,7 +799,7 @@ static HRESULT scalar_coerce_to_signed(const PROPVARIANT *src, int bits, LONGLON
+         HRESULT hr;
+         switch (bits)
+         {
+-        case 8:  { CHAR v;        hr = VarI1FromR8(d, &v); val = (signed char)v; break; }
++        case 8:  { signed char v; hr = VarI1FromR8(d, &v); val = v; break; }
+         case 16: { SHORT v;       hr = VarI2FromR8(d, &v); val = v; break; }
+         case 32: { LONG v;        hr = VarI4FromR8(d, &v); val = v; break; }
+         case 64: { LONGLONG v;    hr = VarI8FromR8(d, &v); val = v; break; }
+@@ -813,7 +813,7 @@ static HRESULT scalar_coerce_to_signed(const PROPVARIANT *src, int bits, LONGLON
+         HRESULT hr;
+         switch (bits)
+         {
+-        case 8:  { CHAR v;        hr = VarI1FromCy(src->cyVal, &v); val = (signed char)v; break; }
++        case 8:  { signed char v; hr = VarI1FromCy(src->cyVal, &v); val = v; break; }
+         case 16: { SHORT v;       hr = VarI2FromCy(src->cyVal, &v); val = v; break; }
+         case 32: { LONG v;        hr = VarI4FromCy(src->cyVal, &v); val = v; break; }
+         case 64: { LONGLONG v;    hr = VarI8FromCy(src->cyVal, &v); val = v; break; }
+@@ -828,7 +828,7 @@ static HRESULT scalar_coerce_to_signed(const PROPVARIANT *src, int bits, LONGLON
+         DECIMAL dec = V_DECIMAL((const VARIANT *)src);
+         switch (bits)
+         {
+-        case 8:  { CHAR v;        hr = VarI1FromDec(&dec, &v); val = (signed char)v; break; }
++        case 8:  { signed char v; hr = VarI1FromDec(&dec, &v); val = v; break; }
+         case 16: { SHORT v;       hr = VarI2FromDec(&dec, &v); val = v; break; }
+         case 32: { LONG v;        hr = VarI4FromDec(&dec, &v); val = v; break; }
+         case 64: { LONGLONG v;    hr = VarI8FromDec(&dec, &v); val = v; break; }
+-- 
+2.43.0

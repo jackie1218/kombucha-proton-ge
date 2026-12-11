@@ -1,0 +1,39 @@
+From: Kombucha Build Fix <kombucha@local>
+Subject: [PATCH] ncrypt: Avoid -Werror=type-limits on 32-bit in dpapi_ng.c
+
+On 32-bit targets SIZE_T is 32 bits, so comparing (ULONGLONG)len > MAXDWORD
+is always false and fails with -Werror=type-limits.
+---
+ dlls/ncrypt/dpapi_ng.c | 11 ++++++++++-
+ 1 file changed, 10 insertions(+), 1 deletion(-)
+
+diff --git a/dlls/ncrypt/dpapi_ng.c b/dlls/ncrypt/dpapi_ng.c
+--- a/dlls/ncrypt/dpapi_ng.c
++++ b/dlls/ncrypt/dpapi_ng.c
+@@ -139,8 +139,10 @@ static void buf_free(struct byte_buf *b)
+ /* ASN.1 DER encoding helpers */
+ static BOOL der_append_len(struct byte_buf *b, SIZE_T len)
+ {
++#ifdef _WIN64
+     if ((ULONGLONG)len > 0xffffffffu)
+         return FALSE;
++#endif
+     if (len < 0x80)
+         return buf_append_byte(b, (BYTE)len);
+     if (len <= 0xff)
+@@ -1625,7 +1627,12 @@ SECURITY_STATUS WINAPI NCryptProtectSecret(NCRYPT_DESCRIPTOR_HANDLE hDescriptor,
+ 
+     {
+         struct byte_buf final_der = {0};
+-        if (!der_wrap(0x30, &ci, &final_der) || (ULONGLONG)final_der.len > MAXDWORD)
++        BOOL wrap_ok = der_wrap(0x30, &ci, &final_der);
++#ifdef _WIN64
++        if (wrap_ok && (ULONGLONG)final_der.len > MAXDWORD)
++            wrap_ok = FALSE;
++#endif
++        if (!wrap_ok)
+         {
+             buf_free(&final_der);
+             st = NTE_NO_MEMORY;
+-- 
+2.43.0

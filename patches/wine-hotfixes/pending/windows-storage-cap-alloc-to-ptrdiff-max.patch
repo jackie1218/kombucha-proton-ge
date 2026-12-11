@@ -1,0 +1,54 @@
+From: Kombucha Build Fix <kombucha@local>
+Subject: [PATCH] windows.storage: Cap realloc byte sizes to PTRDIFF_MAX
+
+Prevents -Werror=alloc-size-larger-than= on 32-bit targets where
+(~(size_t)0) exceeds PTRDIFF_MAX (2147483647).
+---
+ dlls/windows.storage/fileio.c      | 4 ++--
+ dlls/windows.storage/storageitem.c | 4 ++--
+ 2 files changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/dlls/windows.storage/fileio.c b/dlls/windows.storage/fileio.c
+--- a/dlls/windows.storage/fileio.c
++++ b/dlls/windows.storage/fileio.c
+@@ -407,7 +407,7 @@ static HRESULT hstr_vec_reserve_locked( struct hstring_vector *impl, UINT32 neede
+ 
+ static HRESULT hstr_vec_reserve_locked( struct hstring_vector *impl, UINT32 needed )
+ {
+-    size_t max_items = (~(size_t)0) / sizeof(HSTRING);
++    size_t max_items = (~(size_t)0 >> 1) / sizeof(HSTRING);
+     UINT32 new_cap;
+     HSTRING *grown;
+ 
+@@ -1139,7 +1139,7 @@ static HRESULT join_lines_crlf( IIterable_HSTRING *lines, WCHAR **out_buf, size_
+         needed = len + rlen + 2;
+         if (needed > cap)
+         {
+-            size_t max_chars = (~(size_t)0) / sizeof(WCHAR);
++            size_t max_chars = (~(size_t)0 >> 1) / sizeof(WCHAR);
+             size_t new_cap;
+             WCHAR *grown;
+             if (needed > max_chars)
+diff --git a/dlls/windows.storage/storageitem.c b/dlls/windows.storage/storageitem.c
+--- a/dlls/windows.storage/storageitem.c
++++ b/dlls/windows.storage/storageitem.c
+@@ -2817,7 +2817,7 @@ static HRESULT enumerate_directory( const WCHAR *dir_path, enum enum_mode mode,
+                         {
+                             if (count == cap)
+                             {
+-                                size_t max_entries = (~(size_t)0) / sizeof(*entries);
++                                size_t max_entries = (~(size_t)0 >> 1) / sizeof(*entries);
+                                 UINT32 ncap;
+                                 struct enum_entry *grown;
+                                 if ((size_t)cap >= max_entries || cap > (~(UINT32)0) / 2 || (size_t)cap > max_entries / 2)
+@@ -2887,7 +2887,7 @@ static HRESULT enumerate_directory( const WCHAR *dir_path, enum enum_mode mode,
+ 
+                 if (count == cap)
+                 {
+-                    size_t max_entries = (~(size_t)0) / sizeof(*entries);
++                    size_t max_entries = (~(size_t)0 >> 1) / sizeof(*entries);
+                     UINT32 ncap;
+                     struct enum_entry *grown;
+                     if ((size_t)cap >= max_entries || cap > (~(UINT32)0) / 2 || (size_t)cap > max_entries / 2)
+-- 
+2.43.0

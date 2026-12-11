@@ -1,0 +1,38 @@
+From: Kombucha Build Fix <kombucha@local>
+Subject: [PATCH] kernel32: Fix mismatched deallocator warnings in GlobalReAlloc()
+
+Use GlobalFree() for handles returned by GlobalAlloc() and LocalFree() for the
+handle returned by LocalReAlloc() to satisfy -Werror=mismatched-dealloc.
+---
+ dlls/kernel32/heap.c | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/dlls/kernel32/heap.c b/dlls/kernel32/heap.c
+--- a/dlls/kernel32/heap.c
++++ b/dlls/kernel32/heap.c
+@@ -282,7 +282,7 @@ HGLOBAL WINAPI GlobalReAlloc( HGLOBAL handle, SIZE_T size, UINT flags )
+         {
+             if (!(new_ptr = LocalLock( new_handle )))
+             {
+-                LocalFree( new_handle );
++                GlobalFree( new_handle );
+                 return 0;
+             }
+             memcpy( new_ptr, ptr, old_size );
+@@ -304,12 +304,12 @@ HGLOBAL WINAPI GlobalReAlloc( HGLOBAL handle, SIZE_T size, UINT flags )
+             RtlUnlockHeap( heap );
+             if (!ok)
+             {
+-                LocalFree( new_handle );
++                GlobalFree( new_handle );
+                 SetLastError( ERROR_NOT_ENOUGH_MEMORY );
+                 return 0;
+             }
+         }
+-        HeapFree( heap, 0, ptr );
++        LocalFree( handle );
+         return new_handle;
+     }
+ 
+-- 
+2.43.0

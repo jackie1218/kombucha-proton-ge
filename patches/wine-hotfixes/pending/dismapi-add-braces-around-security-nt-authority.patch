@@ -1,0 +1,22 @@
+From: Kombucha Build Fix <kombucha@local>
+Subject: [PATCH] dismapi: Add braces around SECURITY_NT_AUTHORITY initializer
+
+Fixes -Werror=missing-braces when building Wine with --enable-werror.
+---
+ dlls/dismapi/dismapi.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/dlls/dismapi/dismapi.c b/dlls/dismapi/dismapi.c
+--- a/dlls/dismapi/dismapi.c
++++ b/dlls/dismapi/dismapi.c
+@@ -307,7 +307,7 @@ static void dism_set_error_from_hr(HRESULT hr, const WCHAR *context)
+ 
+ static BOOL check_caller_elevated(void)
+ {
+-    SID_IDENTIFIER_AUTHORITY nt_auth = SECURITY_NT_AUTHORITY;
++    SID_IDENTIFIER_AUTHORITY nt_auth = { SECURITY_NT_AUTHORITY };
+     PSID admin_sid = NULL;
+     BOOL is_admin = FALSE;
+ 
+-- 
+2.43.0

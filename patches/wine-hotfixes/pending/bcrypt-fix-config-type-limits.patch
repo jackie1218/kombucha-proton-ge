@@ -1,0 +1,24 @@
+From: Kombucha Build Fix <kombucha@local>
+Subject: [PATCH] bcrypt: Avoid -Werror=type-limits on 64-bit in config.c
+
+On 64-bit targets ULONG new_cap cannot exceed ((SIZE_T)-1) / sizeof(*tmp),
+triggering -Werror=type-limits when building with --enable-werror.
+---
+ dlls/bcrypt/config.c | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/dlls/bcrypt/config.c b/dlls/bcrypt/config.c
+--- a/dlls/bcrypt/config.c
++++ b/dlls/bcrypt/config.c
+@@ -1577,7 +1577,9 @@ static BOOL grow_resolved_items( struct resolved_item **items, ULONG *cap )
+ 
+     if (*cap > MAXDWORD / 2) return FALSE;
+     new_cap = *cap ? *cap * 2 : 16;
++#ifndef _WIN64
+     if ((ULONGLONG)new_cap > ((SIZE_T)-1) / sizeof(*tmp)) return FALSE;
++#endif
+     if (!(tmp = realloc( *items, (SIZE_T)new_cap * sizeof(*tmp) ))) return FALSE;
+     *items = tmp;
+     *cap = new_cap;
+-- 
+2.43.0

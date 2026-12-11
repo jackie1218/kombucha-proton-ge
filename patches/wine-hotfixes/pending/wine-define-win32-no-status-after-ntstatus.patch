@@ -1,0 +1,46 @@
+From: Kombucha Build Fix <kombucha@local>
+Subject: [PATCH] bcrypt,dnsapi,netapi32: Define WIN32_NO_STATUS after including ntstatus.h
+
+Prevents STATUS_* / DBG_* macro redefinition errors between ntstatus.h and
+winnt.h when building Wine with --enable-werror.
+---
+ dlls/bcrypt/bcrypt_main.c | 1 +
+ dlls/dnsapi/libresolv.c   | 1 +
+ dlls/netapi32/netapi32.c  | 1 +
+ 3 files changed, 3 insertions(+)
+
+diff --git a/dlls/bcrypt/bcrypt_main.c b/dlls/bcrypt/bcrypt_main.c
+--- a/dlls/bcrypt/bcrypt_main.c
++++ b/dlls/bcrypt/bcrypt_main.c
+@@ -22,6 +22,7 @@
+ #include <stdlib.h>
+ 
+ #include "ntstatus.h"
++#define WIN32_NO_STATUS
+ #include "windef.h"
+ #include "winbase.h"
+ #include "ntsecapi.h"
+diff --git a/dlls/dnsapi/libresolv.c b/dlls/dnsapi/libresolv.c
+--- a/dlls/dnsapi/libresolv.c
++++ b/dlls/dnsapi/libresolv.c
+@@ -46,6 +46,7 @@
+ #endif
+ 
+ #include "ntstatus.h"
++#define WIN32_NO_STATUS
+ #include "windef.h"
+ #include "winternl.h"
+ #include "winbase.h"
+diff --git a/dlls/netapi32/netapi32.c b/dlls/netapi32/netapi32.c
+--- a/dlls/netapi32/netapi32.c
++++ b/dlls/netapi32/netapi32.c
+@@ -23,6 +23,7 @@
+ #include <stdarg.h>
+ 
+ #include "ntstatus.h"
++#define WIN32_NO_STATUS
+ #include "windef.h"
+ #include "winbase.h"
+ #include "winternl.h"
+-- 
+2.43.0

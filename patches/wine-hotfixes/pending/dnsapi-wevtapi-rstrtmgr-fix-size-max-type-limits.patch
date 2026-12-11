@@ -1,0 +1,76 @@
+From: Kombucha Build Fix <kombucha@local>
+Subject: [PATCH] dnsapi,rstrtmgr,wevtapi: Avoid 64-bit -Werror=type-limits against SIZE_MAX
+
+On 64-bit targets widening a 32-bit DWORD/UINT and comparing against SIZE_MAX
+expressions is always false/true and fails with -Werror=type-limits.
+---
+ dlls/dnsapi/query.c  | 4 ++--
+ dlls/rstrtmgr/main.c | 2 +-
+ dlls/wevtapi/main.c  | 6 +++---
+ 3 files changed, 6 insertions(+), 6 deletions(-)
+
+diff --git a/dlls/dnsapi/query.c b/dlls/dnsapi/query.c
+--- a/dlls/dnsapi/query.c
++++ b/dlls/dnsapi/query.c
+@@ -771,7 +771,7 @@ static IP4_ARRAY *extract_ip4_servers( const DNS_QUERY_REQUEST *request, DNS_STA
+             if (sa->sa_family == AF_INET) count++;
+         }
+         if (!count) return NULL;
+-        if ((size_t)count > (SIZE_MAX - FIELD_OFFSET(IP4_ARRAY, AddrArray[0])) / sizeof(IP4_ADDRESS))
++        if (count > (MAXDWORD - FIELD_OFFSET(IP4_ARRAY, AddrArray[0])) / sizeof(IP4_ADDRESS))
+         {
+             *err = ERROR_NOT_ENOUGH_MEMORY;
+             return NULL;
+@@ -800,7 +800,7 @@ static IP4_ARRAY *extract_ip4_servers( const DNS_QUERY_REQUEST *request, DNS_STA
+                 count++;
+         }
+         if (!count) return NULL;
+-        if ((size_t)count > (SIZE_MAX - FIELD_OFFSET(IP4_ARRAY, AddrArray[0])) / sizeof(IP4_ADDRESS))
++        if (count > (MAXDWORD - FIELD_OFFSET(IP4_ARRAY, AddrArray[0])) / sizeof(IP4_ADDRESS))
+         {
+             *err = ERROR_NOT_ENOUGH_MEMORY;
+             return NULL;
+diff --git a/dlls/rstrtmgr/main.c b/dlls/rstrtmgr/main.c
+--- a/dlls/rstrtmgr/main.c
++++ b/dlls/rstrtmgr/main.c
+@@ -323,7 +323,7 @@ static WCHAR *normalize_full_path(const WCHAR *path)
+     DWORD len2;
+     WCHAR *buf;
+ 
+-    if (!len || (ULONGLONG)len >= (ULONGLONG)SIZE_MAX / sizeof(WCHAR))
++    if (!len || len >= MAXDWORD / sizeof(WCHAR))
+         return rm_strdup(path);
+     buf = rm_alloc((SIZE_T)(len + 1) * sizeof(WCHAR));
+     if (!buf)
+diff --git a/dlls/wevtapi/main.c b/dlls/wevtapi/main.c
+--- a/dlls/wevtapi/main.c
++++ b/dlls/wevtapi/main.c
+@@ -151,7 +151,7 @@ static WCHAR *normalize_full_path(const WCHAR *path)
+         return NULL;
+     }
+     len = GetFullPathNameW(path, 0, NULL, NULL);
+-    if (!len || (SIZE_T)len >= SIZE_MAX / sizeof(WCHAR))
++    if (!len || len >= MAXDWORD / sizeof(WCHAR))
+     {
+         SetLastError(ERROR_INVALID_PARAMETER);
+         return NULL;
+@@ -1153,7 +1153,7 @@ static BOOL reg_read_string(HKEY hkey, const WCHAR *name, WCHAR **out)
+     if (RegQueryValueExW(hkey, name, NULL, &type, NULL, &size) != ERROR_SUCCESS)
+         return FALSE;
+     if ((type != REG_SZ && type != REG_EXPAND_SZ) || size == 0 ||
+-        (SIZE_T)size > SIZE_MAX - sizeof(WCHAR))
++        size > MAXDWORD - sizeof(WCHAR))
+         return FALSE;
+ 
+     buf = evt_alloc((SIZE_T)size + sizeof(WCHAR));
+@@ -5117,7 +5117,7 @@ BOOL WINAPI EvtFormatMessage(EVT_HANDLE PublisherMetadata, EVT_HANDLE Event,
+         if (pub && pub->message_file && pub->message_file[0])
+         {
+             DWORD exp_len = ExpandEnvironmentStringsW(pub->message_file, NULL, 0);
+-            if (exp_len > 0 && (SIZE_T)exp_len <= SIZE_MAX / sizeof(WCHAR))
++            if (exp_len > 0 && exp_len <= MAXDWORD / sizeof(WCHAR))
+             {
+                 WCHAR *expanded = evt_alloc((SIZE_T)exp_len * sizeof(WCHAR));
+                 if (expanded)
+-- 
+2.43.0

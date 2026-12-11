@@ -1,0 +1,45 @@
+From: Kombucha Build Fix <kombucha@local>
+Subject: [PATCH] mrmcorer: Initialize temporary locals in parse_resmap_section()
+
+Fixes -Werror=maybe-uninitialized when building Wine with --enable-werror.
+---
+ dlls/mrmcorer/pri.c | 8 ++++----
+ 1 file changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/dlls/mrmcorer/pri.c b/dlls/mrmcorer/pri.c
+--- a/dlls/mrmcorer/pri.c
++++ b/dlls/mrmcorer/pri.c
+@@ -894,19 +894,19 @@ static HRESULT parse_resmap_section(const struct pri_section *sections, UINT32 s
+         r.pos = tables_16_pos;
+         for (i = 0; i < num_i2g; i++)
+         {
+-            UINT16 a, b;
++            UINT16 a = 0, b = 0;
+             pri_read_u16(&r, &a); pri_read_u16(&r, &b);
+             i2g[i].a = a; i2g[i].b = b;
+         }
+         for (i = 0; i < num_ig; i++)
+         {
+-            UINT16 a, b;
++            UINT16 a = 0, b = 0;
+             pri_read_u16(&r, &a); pri_read_u16(&r, &b);
+             ig[i].a = a; ig[i].b = b;
+         }
+         for (i = 0; i < num_ii; i++)
+         {
+-            UINT16 a, b;
++            UINT16 a = 0, b = 0;
+             pri_read_u16(&r, &a); pri_read_u16(&r, &b);
+             ii[i].a = a; ii[i].b = b;
+         }
+@@ -952,7 +952,7 @@ static HRESULT parse_resmap_section(const struct pri_section *sections, UINT32 s
+                 }
+                 else
+                 {
+-                    UINT16 di16;
++                    UINT16 di16 = 0;
+                     pri_read_u16(&r, &di16);
+                     pri_read_u16(&r, &cands[i].data_sec);
+                     cands[i].data_item = di16;
+-- 
+2.43.0

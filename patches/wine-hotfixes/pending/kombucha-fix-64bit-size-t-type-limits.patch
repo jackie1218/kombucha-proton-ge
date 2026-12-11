@@ -1,0 +1,132 @@
+From: Kombucha Build Fix <kombucha@local>
+Subject: [PATCH] logoncli,ncrypt,rometadata,samcli: Avoid 64-bit -Werror=type-limits
+
+Comparing widened 16/32-bit integers against ~(SIZE_T)0 / sizeof(...) is
+always false/true on 64-bit targets and fails with -Werror=type-limits.
+---
+ dlls/logoncli/ds.c         | 6 +++---
+ dlls/ncrypt/dpapi_ng.c     | 2 +-
+ dlls/ncrypt/main.c         | 4 ++--
+ dlls/rometadata/assembly.c | 2 --
+ dlls/samcli/group.c        | 4 ++--
+ dlls/samcli/user.c         | 4 ++--
+ 6 files changed, 10 insertions(+), 12 deletions(-)
+
+diff --git a/dlls/logoncli/ds.c b/dlls/logoncli/ds.c
+--- a/dlls/logoncli/ds.c
++++ b/dlls/logoncli/ds.c
+@@ -764,7 +764,7 @@ static DWORD resolve_host_sockaddrs(const WCHAR *host, SOCKET_ADDRESS **out_addr
+ 
+     if (count > 0)
+     {
+-        if ((SIZE_T)count > ~(SIZE_T)0 / (sizeof(SOCKET_ADDRESS) + sizeof(SOCKADDR_STORAGE)))
++        if (count > MAXDWORD / (sizeof(SOCKET_ADDRESS) + sizeof(SOCKADDR_STORAGE)))
+         {
+             if (rec4) DnsRecordListFree((PDNS_RECORD)rec4, DnsFreeRecordList);
+             if (rec6) DnsRecordListFree((PDNS_RECORD)rec6, DnsFreeRecordList);
+@@ -1359,14 +1359,14 @@ DWORD WINAPI DsMergeForestTrustInformationW(LPCWSTR DomainName,
+     }
+ 
+     max_out = NewForestTrustInfo->RecordCount + (OldForestTrustInfo ? OldForestTrustInfo->RecordCount : 0);
+-    if ((SIZE_T)max_out > ~(SIZE_T)0 / sizeof(*tmp))
++    if (max_out > MAXDWORD / sizeof(*tmp))
+         return ERROR_NOT_ENOUGH_MEMORY;
+     tmp = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (SIZE_T)max_out * sizeof(*tmp));
+     if (!tmp) return ERROR_NOT_ENOUGH_MEMORY;
+ 
+     if (OldForestTrustInfo)
+     {
+-        if ((SIZE_T)OldForestTrustInfo->RecordCount > ~(SIZE_T)0 / sizeof(BOOL))
++        if (OldForestTrustInfo->RecordCount > MAXDWORD / sizeof(BOOL))
+         {
+             HeapFree(GetProcessHeap(), 0, tmp);
+             return ERROR_NOT_ENOUGH_MEMORY;
+diff --git a/dlls/ncrypt/dpapi_ng.c b/dlls/ncrypt/dpapi_ng.c
+--- a/dlls/ncrypt/dpapi_ng.c
++++ b/dlls/ncrypt/dpapi_ng.c
+@@ -197,7 +197,7 @@ static WCHAR *utf8_to_wide(const BYTE *data, SIZE_T len)
+     if (!len) return wcsdup(L"");
+     if (len > (SIZE_T)0x7fffffff) return NULL;
+     wlen = MultiByteToWideChar(CP_UTF8, 0, (const char *)data, (int)len, NULL, 0);
+-    if (wlen <= 0 || (SIZE_T)wlen >= (~(SIZE_T)0) / sizeof(WCHAR)) return NULL;
++    if (wlen <= 0 || wlen >= (int)(MAXDWORD / sizeof(WCHAR))) return NULL;
+     out = malloc(((SIZE_T)wlen + 1) * sizeof(WCHAR));
+     if (!out) return NULL;
+     MultiByteToWideChar(CP_UTF8, 0, (const char *)data, (int)len, out, wlen);
+diff --git a/dlls/ncrypt/main.c b/dlls/ncrypt/main.c
+--- a/dlls/ncrypt/main.c
++++ b/dlls/ncrypt/main.c
+@@ -382,7 +382,7 @@ static SECURITY_STATUS set_custom_property(struct object *obj, const WCHAR *name
+     }
+ 
+     if (obj->num_custom_props == MAXDWORD ||
+-        (SIZE_T)(obj->num_custom_props + 1) > (~(SIZE_T)0) / sizeof(*p))
++        obj->num_custom_props >= MAXDWORD / sizeof(*p))
+         return NTE_NO_MEMORY;
+     p = realloc(obj->custom_props, (SIZE_T)(obj->num_custom_props + 1) * sizeof(*p));
+     if (!p) return NTE_NO_MEMORY;
+@@ -590,7 +590,7 @@ static SECURITY_STATUS persist_key_record(struct object *obj)
+                 return NTE_NO_MEMORY;
+             }
+             new_cap = persisted_key_cap ? persisted_key_cap * 2 : 16;
+-            if ((SIZE_T)new_cap > (~(SIZE_T)0) / sizeof(*tmp))
++            if (new_cap > MAXDWORD / sizeof(*tmp))
+             {
+                 LeaveCriticalSection(&store_cs);
+                 free_persisted_entry(&entry);
+diff --git a/dlls/rometadata/assembly.c b/dlls/rometadata/assembly.c
+--- a/dlls/rometadata/assembly.c
++++ b/dlls/rometadata/assembly.c
+@@ -699,8 +699,6 @@ HRESULT parse_assembly(const void *data, SIZE_T size, struct metadata_assembly *
+     nt_hdrs = assembly_base_offset(assembly, dos_hdr->e_lfanew, sizeof(*nt_hdrs));
+     if (!nt_hdrs || !(num_sections = nt_hdrs->FileHeader.NumberOfSections)) return CLDB_E_FILE_CORRUPT;
+ 
+-    if ((SIZE_T)num_sections > ((SIZE_T)-1) / sizeof(*sections))
+-        return CLDB_E_FILE_CORRUPT;
+     sections_bytes = (SIZE_T)num_sections * sizeof(*sections);
+ 
+     assembly->pe_machine = nt_hdrs->FileHeader.Machine;
+diff --git a/dlls/samcli/group.c b/dlls/samcli/group.c
+--- a/dlls/samcli/group.c
++++ b/dlls/samcli/group.c
+@@ -809,7 +809,7 @@ NET_API_STATUS WINAPI NetGroupSetUsers(LPCWSTR servername, LPCWSTR groupname,
+ 
+     if (totalentries > 0)
+     {
+-        if ((SIZE_T)totalentries > ~(SIZE_T)0 / sizeof(*targets))
++        if (totalentries > MAXDWORD / sizeof(*targets))
+         {
+             sam_unlock();
+             return ERROR_NOT_ENOUGH_MEMORY;
+@@ -1422,7 +1422,7 @@ NET_API_STATUS WINAPI NetLocalGroupSetMembers(LPCWSTR servername, LPCWSTR groupn
+     if (!buf)
+         return ERROR_INVALID_PARAMETER;
+ 
+-    if ((SIZE_T)totalentries > ~(SIZE_T)0 / sizeof(*sids))
++    if (totalentries > MAXDWORD / sizeof(*sids))
+         return ERROR_NOT_ENOUGH_MEMORY;
+ 
+     sids = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (SIZE_T)totalentries * sizeof(*sids));
+diff --git a/dlls/samcli/user.c b/dlls/samcli/user.c
+--- a/dlls/samcli/user.c
++++ b/dlls/samcli/user.c
+@@ -1612,7 +1612,7 @@ NET_API_STATUS WINAPI NetUserSetGroups(LPCWSTR servername, LPCWSTR username,
+ 
+     if (num_entries > 0)
+     {
+-        if ((SIZE_T)num_entries > ~(SIZE_T)0 / sizeof(*targets))
++        if (num_entries > MAXDWORD / sizeof(*targets))
+         {
+             sam_unlock();
+             return ERROR_NOT_ENOUGH_MEMORY;
+@@ -2587,7 +2587,7 @@ NET_API_STATUS WINAPI NetValidatePasswordPolicy(LPCWSTR servername, LPVOID quali
+             ULONG new_len = (old_len >= hist_cap) ? hist_cap : (old_len + 1);
+             PNET_VALIDATE_PASSWORD_HASH arr = NULL;
+ 
+-            if ((SIZE_T)new_len <= ~(SIZE_T)0 / sizeof(*arr))
++            if (new_len <= MAXDWORD / sizeof(*arr))
+                 arr = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (SIZE_T)new_len * sizeof(*arr));
+             if (arr)
+             {
+-- 
+2.43.0
