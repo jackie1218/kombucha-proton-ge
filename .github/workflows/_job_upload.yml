@@ -9,6 +9,24 @@ on:
       name:
         required: true
         type: string
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'Build workflow run ID to download artifacts from'
+        required: true
+        type: string
+      version:
+        description: 'Release tag to upload to'
+        required: true
+        type: string
+      name:
+        description: 'Build artifact base name'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  actions: read
 
 jobs:
   upload:
@@ -28,11 +46,15 @@ jobs:
         uses: actions/download-artifact@v6
         with:
           name: ${{ inputs.name }}.tar.gz
+          run-id: ${{ inputs.run_id || github.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Download ${{ inputs.name }}.sha512sum artifact
         uses: actions/download-artifact@v6
         with:
           name: ${{ inputs.name }}.sha512sum
+          run-id: ${{ inputs.run_id || github.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
 
       # Never replace a build that is already on the release, e.g. one uploaded
       # by hand. The tarball and its checksum go together, checked once in one
