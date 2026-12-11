@@ -60,7 +60,21 @@ index 96456c7..a51962b 100644
  		fmt_str = spa_type_audio_format_to_short_name(pw->requested.info.raw.format);
  		pw->format = pw->requested;
  		break;
-@@ -1295,6 +1305,15 @@ static int snd_pcm_pipewire_open(snd_pcm_t **pcmp,
+@@ -934,12 +944,10 @@ static int snd_pcm_pipewire_set_chmap(snd_pcm_ioplug_t * io,
+ 		return -ENOTSUP;
+ 
+ 	for (i = 0; i < map->channels; i++) {
+-		char buf[8];
+ 		position[i] = chmap_to_channel(map->pos[i]);
+ 		pw_log_debug("map %d: %s / %s", i,
+ 				snd_pcm_chmap_name(map->pos[i]),
+-				spa_type_audio_channel_make_short_name(position[i],
+-					buf, sizeof(buf), "UNK"));
++				spa_type_audio_channel_to_short_name(position[i]));
+ 	}
+ 	return 1;
+ }
+@@ -1295,6 +1303,15 @@ static int snd_pcm_pipewire_open(snd_pcm_t **pcmp,
  	if (!pw)
  		return -ENOMEM;
  
