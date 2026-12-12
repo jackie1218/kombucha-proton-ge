@@ -1834,6 +1834,17 @@ $(eval $(call rules-source,protonfixes,$(SRCDIR)/protonfixes))
 $(eval $(call rules-common,protonfixes,x86_64,unix))
 $(eval $(call rules-common,protonfixes,aarch64,unix))
 
+$(OBJ)/.protonfixes-post-source:
+	patch_dir="$$(realpath "$(SRCDIR)/patches/protonfixes")"; \
+	if [ -d "$$patch_dir" ]; then \
+	    find "$$patch_dir" -maxdepth 1 -name "*.patch" | sort | \
+	    while read -r p; do patch -d "$(PROTONFIXES_SRC)" -Np1 -i "$$p"; done; \
+	    if [ -d "$$patch_dir/winetricks" ]; then \
+	        cp -f "$$patch_dir/winetricks"/*.patch "$(PROTONFIXES_SRC)/patches/winetricks/"; \
+	    fi; \
+	fi
+	touch $@
+
 $(OBJ)/.protonfixes-x86_64-build:
 	cd $(PROTONFIXES_SRC) && \
 	env $(PROTONFIXES_x86_64_ENV) BUILD=$(PROTONFIXES_x86_64_OBJ) TARGET_ARCH=$(TARGET_ARCH) make

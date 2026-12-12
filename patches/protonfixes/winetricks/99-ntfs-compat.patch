@@ -1,0 +1,220 @@
+--- a/src/winetricks
++++ b/src/winetricks
+@@ -1123,6 +1123,90 @@
+     w_try_cabextract -q -v >/dev/null 2>&1
+ }
+ 
++# Detect whether WINEPREFIX resides on an NTFS / Windows filesystem
++winetricks_is_ntfs_prefix()
++{
++    if [ "${PROTON_NTFS_COMPAT:-}" = "0" ] || [ "${WINE_NTFS_COMPAT:-}" = "0" ]; then
++        return 1
++    fi
++    if [ -n "${PROTON_NTFS_COMPAT:-}" ] || [ -n "${WINE_NTFS_COMPAT:-}" ]; then
++        return 0
++    fi
++    if [ -f "${WINEPREFIX}/dosdevices/c.drive" ] && [ ! -e "${WINEPREFIX}/dosdevices/c:" ]; then
++        return 0
++    fi
++    _W_probe="${WINEPREFIX}"
++    while [ ! -e "${_W_probe}" ] && [ "${_W_probe}" != "/" ] && [ "${_W_probe}" != "." ]; do
++        _W_probe="$(dirname "${_W_probe}")"
++    done
++    if [ -r /proc/self/mountinfo ] && command -v stat >/dev/null 2>&1; then
++        _W_fstype="$(stat -f -c '%T' "${_W_probe}" 2>/dev/null || true)"
++        case "${_W_fstype}" in
++            ntfs|ntfs3|msdos|vfat|exfat|fuseblk)
++                return 0
++                ;;
++        esac
++        _W_dev="$(stat -c '%d' "${_W_probe}" 2>/dev/null || true)"
++        if [ -n "${_W_dev}" ] && [ "${_W_fstype}" = "fuse" ]; then
++            _W_maj=$(( (_W_dev >> 8) & 255 ))
++            _W_min=$(( (_W_dev & 255) | ((_W_dev >> 12) & 1048320) ))
++            if awk -v d="${_W_maj}:${_W_min}" '
++                $3 == d {
++                    for (i = 1; i <= NF; i++) {
++                        if ($i == "-") {
++                            fs = $(i+1)
++                            if (fs == "ntfs" || fs == "ntfs3" || fs == "fuseblk" ||
++                                fs == "vfat" || fs == "msdos" || fs == "exfat" ||
++                                fs == "fuse.exfat" ||
++                                substr(fs, 1, 9) == "fuse.ntfs" ||
++                                substr(fs, 1, 12) == "fuse.lowntfs")
++                                exit 0
++                            exit 1
++                        }
++                    }
++                }
++                END { exit 1 }
++            ' /proc/self/mountinfo 2>/dev/null; then
++                return 0
++            fi
++        fi
++    fi
++    return 1
++}
++
++# Resolve the Unix path for drive C: (supporting both dosdevices/c: and NTFS dosdevices/c.drive)
++winetricks_resolve_drive_c()
++{
++    if [ -d "${WINEPREFIX}/dosdevices/c:" ]; then
++        printf '%s\n' "${WINEPREFIX}/dosdevices/c:"
++        return 0
++    fi
++    if [ -f "${WINEPREFIX}/dosdevices/c.drive" ]; then
++        _W_ctarget=""
++        IFS= read -r _W_ctarget < "${WINEPREFIX}/dosdevices/c.drive" || true
++        _W_ctarget="$(printf '%s' "${_W_ctarget}" | tr -d '\r')"
++        case "${_W_ctarget}" in
++            /*)
++                printf '%s\n' "${_W_ctarget}"
++                return 0
++                ;;
++            ../*)
++                printf '%s\n' "${WINEPREFIX}/${_W_ctarget#../}"
++                return 0
++                ;;
++            ?*)
++                printf '%s\n' "${WINEPREFIX}/dosdevices/${_W_ctarget}"
++                return 0
++                ;;
++        esac
++    fi
++    if winetricks_is_ntfs_prefix || [ -d "${WINEPREFIX}/drive_c" ]; then
++        printf '%s\n' "${WINEPREFIX}/drive_c"
++        return 0
++    fi
++    printf '%s\n' "${WINEPREFIX}/dosdevices/c:"
++}
++
+ # Convert a Windows path to a Unix path quickly.
+ # $1 is an absolute Windows path starting with c:\ or C:/
+ # with no funny business, so we can use the simplest possible
+@@ -1133,7 +1217,7 @@
+     # Remove drive letter and colon
+     _W_winp="${_W_winp_#??}"
+     # Prepend the location of drive c
+-    printf %s "${WINEPREFIX}"/dosdevices/c:
++    printf %s "${W_DRIVE_C:-$(winetricks_resolve_drive_c)}"
+     # Change backslashes to slashes
+     echo "${_W_winp}" | sed 's,\\,/,g'
+ }
+@@ -4624,7 +4708,7 @@
+         windows_cmd)
+             W_DRIVE_C="/cygdrive/c" ;;
+         *)
+-            W_DRIVE_C="${WINEPREFIX}/dosdevices/c:" ;;
++            W_DRIVE_C="$(winetricks_resolve_drive_c)" ;;
+     esac
+     W_WINDIR_UNIX="${W_DRIVE_C}/windows"
+ 
+@@ -4639,6 +4723,11 @@
+     # Make sure the prefix is initialized:
+     w_try winetricks_early_wine cmd /c "echo init" > /dev/null 2>&1
+ 
++    if [ "${W_PLATFORM}" != "windows_cmd" ]; then
++        W_DRIVE_C="$(winetricks_resolve_drive_c)"
++        W_WINDIR_UNIX="${W_DRIVE_C}/windows"
++    fi
++
+     if [ "$(uname -s)" = "Darwin" ] && [ "$(uname -m)" = "arm64" ] && grep -q "Bad CPU type in executable" "${W_TMP_EARLY}"/early_wine.err.txt; then
+         # FIXME: this should really go in w_warn()/winetricks_detect_gui()
+         if [ -z "${W_OPT_UNATTENDED}" ]; then
+@@ -4890,14 +4979,25 @@
+             # For case where Z: doesn't exist or / is writable (!),
+             # make a drive letter for W_CACHE. Clean it up on exit.
+             test "${WINETRICKS_CACHE_SYMLINK}" && rm -f "${WINETRICKS_CACHE_SYMLINK}"
+-            for letter in y x w v u t s r q p o n m; do
+-                if ! test -d "${WINEPREFIX}"/dosdevices/${letter}:; then
+-                    w_try_mkdir "${WINEPREFIX}"/dosdevices
+-                    WINETRICKS_CACHE_SYMLINK="${WINEPREFIX}"/dosdevices/${letter}:
+-                    ln -sf "${W_CACHE}" "${WINETRICKS_CACHE_SYMLINK}"
+-                    break
+-                fi
+-            done
++            if winetricks_is_ntfs_prefix; then
++                for letter in y x w v u t s r q p o n m; do
++                    if ! test -e "${WINEPREFIX}/dosdevices/${letter}.drive" && ! test -d "${WINEPREFIX}/dosdevices/${letter}:"; then
++                        w_try_mkdir "${WINEPREFIX}"/dosdevices
++                        WINETRICKS_CACHE_SYMLINK="${WINEPREFIX}/dosdevices/${letter}.drive"
++                        printf '%s\n' "${W_CACHE}" > "${WINETRICKS_CACHE_SYMLINK}"
++                        break
++                    fi
++                done
++            else
++                for letter in y x w v u t s r q p o n m; do
++                    if ! test -d "${WINEPREFIX}"/dosdevices/${letter}:; then
++                        w_try_mkdir "${WINEPREFIX}"/dosdevices
++                        WINETRICKS_CACHE_SYMLINK="${WINEPREFIX}"/dosdevices/${letter}:
++                        ln -sf "${W_CACHE}" "${WINETRICKS_CACHE_SYMLINK}"
++                        break
++                    fi
++                done
++            fi
+             W_CACHE_WIN="${letter}:"
+             ;;
+     esac
+@@ -16117,7 +16217,11 @@
+     # KLUDGE: if / is writable (as on OS X?), having a Z: mapping to it
+     # causes ie7 to put temporary directories on Z:\.
+     # So hide it temporarily.  This is not very robust!
+-    if [ -w / ] && [ -h "${WINEPREFIX}/dosdevices/z:" ]; then
++    if [ -w / ] && [ -f "${WINEPREFIX}/dosdevices/z.drive" ]; then
++        w_try rm -f "${WINEPREFIX}/dosdevices/z.drive.bak_wt"
++        w_try mv "${WINEPREFIX}/dosdevices/z.drive" "${WINEPREFIX}/dosdevices/z.drive.bak_wt"
++        _W_restore_z=ntfs
++    elif [ -w / ] && [ -h "${WINEPREFIX}/dosdevices/z:" ]; then
+         w_try rm -f "${WINEPREFIX}/dosdevices/z:.bak_wt"
+         w_try mv "${WINEPREFIX}/dosdevices/z:" "${WINEPREFIX}/dosdevices/z:.bak_wt"
+         _W_restore_z=1
+@@ -16134,7 +16238,10 @@
+ 
+     w_try_ms_installer "${WINE}" IE7-WindowsXP-x86-enu.exe ${W_OPT_UNATTENDED:+/quiet}
+ 
+-    if [ "${_W_restore_z}" = 1 ]; then
++    if [ "${_W_restore_z}" = ntfs ]; then
++        # END KLUDGE: restore Z:, assuming that the user didn't kill us
++        w_try mv "${WINEPREFIX}/dosdevices/z.drive.bak_wt" "${WINEPREFIX}/dosdevices/z.drive"
++    elif [ "${_W_restore_z}" = 1 ]; then
+         # END KLUDGE: restore Z:, assuming that the user didn't kill us
+         w_try mv "${WINEPREFIX}/dosdevices/z:.bak_wt" "${WINEPREFIX}/dosdevices/z:"
+     fi
+@@ -16263,7 +16370,11 @@
+     # KLUDGE: if / is writable (as on OS X?), having a Z: mapping to it
+     # causes ie7 to put temporary directories on Z:\.
+     # So hide it temporarily.  This is not very robust!
+-    if [ -w / ] && [ -h "${WINEPREFIX}/dosdevices/z:" ]; then
++    if [ -w / ] && [ -f "${WINEPREFIX}/dosdevices/z.drive" ]; then
++        w_try rm -f "${WINEPREFIX}/dosdevices/z.drive.bak_wt"
++        w_try mv "${WINEPREFIX}/dosdevices/z.drive" "${WINEPREFIX}/dosdevices/z.drive.bak_wt"
++        _W_restore_z=ntfs
++    elif [ -w / ] && [ -h "${WINEPREFIX}/dosdevices/z:" ]; then
+         w_try rm -f "${WINEPREFIX}/dosdevices/z:.bak_wt"
+         w_try mv "${WINEPREFIX}/dosdevices/z:" "${WINEPREFIX}/dosdevices/z:.bak_wt"
+         _W_restore_z=1
+@@ -16280,7 +16391,10 @@
+         "${WINE}" IE8-WindowsServer2003-x64-ENU.exe ${W_OPT_UNATTENDED:+/quiet /forcerestart}
+     fi
+ 
+-    if [ "${_W_restore_z}" = 1 ]; then
++    if [ "${_W_restore_z}" = ntfs ]; then
++        # END KLUDGE: restore Z:, assuming that the user didn't kill us
++        w_try mv "${WINEPREFIX}/dosdevices/z.drive.bak_wt" "${WINEPREFIX}/dosdevices/z.drive"
++    elif [ "${_W_restore_z}" = 1 ]; then
+         # END KLUDGE: restore Z:, assuming that the user didn't kill us
+         w_try mv "${WINEPREFIX}/dosdevices/z:.bak_wt" "${WINEPREFIX}/dosdevices/z:"
+     fi
+@@ -19356,7 +19470,11 @@
+     w_skip_windows sandbox && return
+ 
+     # Unmap drive Z
+-    w_try rm -f "${WINEPREFIX}/dosdevices/z:"
++    if winetricks_is_ntfs_prefix || [ -f "${WINEPREFIX}/dosdevices/z.drive" ]; then
++        w_try rm -f "${WINEPREFIX}/dosdevices/z.drive"
++    else
++        w_try rm -f "${WINEPREFIX}/dosdevices/z:"
++    fi
+ 
+     # Disable unixfs
+     # Unfortunately, when you run with a different version of Wine, Wine will recreate this key.

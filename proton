@@ -369,10 +369,66 @@ def _find_case_insensitive_entry(parent_dir, name):
             return entry
     return None
 
+_case_insensitive_dev_cache = {}
+
+def _is_case_insensitive_dir(parent_dir):
+    try:
+        st_dir = os.stat(parent_dir)
+    except OSError:
+        return False
+    dev = st_dir.st_dev
+    cached = _case_insensitive_dev_cache.get(dev)
+    if cached is not None:
+        return cached
+    # Check mountinfo first for explicit nocase/ignore_case or FAT/exFAT
+    target_dev = f"{os.major(dev)}:{os.minor(dev)}"
+    try:
+        with open("/proc/self/mountinfo", "r", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                sep_idx = line.find(" - ")
+                if sep_idx == -1:
+                    continue
+                left_parts = line[:sep_idx].split()
+                if len(left_parts) < 3 or left_parts[2] != target_dev:
+                    continue
+                right_parts = line[sep_idx + 3:].split()
+                if len(right_parts) >= 1:
+                    fstype = right_parts[0]
+                    opts = set(right_parts[2].split(",")) if len(right_parts) >= 3 else set()
+                    if fstype in ("vfat", "msdos", "exfat", "fuse.exfat") or "nocase" in opts or "ignore_case" in opts:
+                        _case_insensitive_dev_cache[dev] = True
+                        return True
+                break
+    except OSError:
+        pass
+    # Empirically probe an existing entry containing an ASCII letter (handles fuse.ntfs-fuse etc.)
+    try:
+        with os.scandir(parent_dir) as it:
+            for de in it:
+                name = de.name
+                swapped = name.swapcase()
+                if swapped == name:
+                    continue
+                p1 = os.path.join(parent_dir, name)
+                p2 = os.path.join(parent_dir, swapped)
+                try:
+                    st1 = os.lstat(p1)
+                    st2 = os.lstat(p2)
+                    result = os.path.samestat(st1, st2)
+                except OSError:
+                    result = False
+                _case_insensitive_dev_cache[dev] = result
+                return result
+    except OSError:
+        return False
+    return False
+
 def _remove_case_colliding_entry(dst_path):
     parent = os.path.dirname(dst_path)
     base = os.path.basename(dst_path)
     if not parent or not base or not os.path.isdir(parent):
+        return
+    if _is_case_insensitive_dir(parent):
         return
     try:
         entries = os.listdir(parent)
@@ -1795,6 +1851,8 @@ class CompatData:
 
     def setup_ddraw(self, use_d7vk):
         self.use_d7vk_ddraw = False
+        if not os.path.isdir(os.path.join(self.prefix_dir, "drive_c/windows/system32")):
+            return
         wine_ddraw64 = g_proton.arch_pe_dir("wine", False) + "ddraw.dll"
         wine_ddraw32 = g_proton.arch_pe_dir("wine", True) + "ddraw.dll"
         d7vk_ddraw = g_proton.arch_pe_dir("wine/d7vk", True) + "ddraw.dll"
@@ -1887,6 +1945,7 @@ class CompatData:
                     log("Unable to update user path symlink " + old + ": " + str(e))
 
     def setup_prefix(self):
+        makedirs(self.base_dir)
         with self.prefix_lock:
             if file_exists(self.version_file, follow_symlinks=True):
                 with open(self.version_file, "r") as f:
@@ -1896,11 +1955,13 @@ class CompatData:
 
             self.upgrade_pfx(old_ver)
 
+            fresh_prefix = False
             if not file_exists(self.creation_sync_guard, follow_symlinks=False):
                 makedirs(self.prefix_dir + "/drive_c")
                 set_dir_casefold_bit(self.prefix_dir + "/drive_c")
 
                 self.copy_pfx()
+                fresh_prefix = True
                 machine_guid = self.old_machine_guid
                 if machine_guid is None:
                     machine_guid = "\"" + str(uuid.uuid4()) + "\""
@@ -2010,8 +2071,11 @@ class CompatData:
                 old_prefix_info = ""
 
             if old_ver != CURRENT_PREFIX_VERSION or old_prefix_info != prefix_info:
-                # update builtin dll symlinks or copies
-                self.update_builtin_libs(builtin_dll_copy)
+                # On a brand-new NTFS prefix, copy_pfx() already copied every builtin DLL
+                # as a writable file (no symlinks), so skip the redundant second full copy.
+                if not (fresh_prefix and ntfs_pfx):
+                    # update builtin dll symlinks or copies
+                    self.update_builtin_libs(builtin_dll_copy)
 
                 with open(self.config_info_file, "w") as f:
                     f.write(prefix_info)
@@ -2767,6 +2831,13 @@ class Session:
     def init_wine(self):
         if "PROTON_NTFS_COMPAT" in self.env and nonzero(self.env["PROTON_NTFS_COMPAT"]):
             self.env.setdefault("WINE_NTFS_COMPAT", self.env["PROTON_NTFS_COMPAT"])
+        elif (self.env.get("PROTON_NTFS_COMPAT") != "0" and
+                self.env.get("WINE_NTFS_COMPAT") != "0" and
+                is_ntfs_path(g_compatdata.prefix_dir)):
+            self.env.setdefault("PROTON_NTFS_COMPAT", "1")
+            self.env.setdefault("WINE_NTFS_COMPAT", "1")
+            os.environ.setdefault("PROTON_NTFS_COMPAT", "1")
+            os.environ.setdefault("WINE_NTFS_COMPAT", "1")
 
         if "HOST_LC_ALL" in self.env and len(self.env["HOST_LC_ALL"]) > 0:
             #steam sets LC_ALL=C to help some games, but Wine requires the real value
@@ -3010,6 +3081,14 @@ class Session:
         if "PROTON_NTFS_COMPAT" in self.env and nonzero(self.env["PROTON_NTFS_COMPAT"]):
             os.environ.setdefault("PROTON_NTFS_COMPAT", self.env["PROTON_NTFS_COMPAT"])
             self.env.setdefault("WINE_NTFS_COMPAT", self.env["PROTON_NTFS_COMPAT"])
+            os.environ.setdefault("WINE_NTFS_COMPAT", self.env["WINE_NTFS_COMPAT"])
+        elif (self.env.get("PROTON_NTFS_COMPAT") != "0" and
+                self.env.get("WINE_NTFS_COMPAT") != "0" and
+                is_ntfs_path(g_compatdata.prefix_dir)):
+            self.env.setdefault("PROTON_NTFS_COMPAT", "1")
+            self.env.setdefault("WINE_NTFS_COMPAT", "1")
+            os.environ.setdefault("PROTON_NTFS_COMPAT", "1")
+            os.environ.setdefault("WINE_NTFS_COMPAT", "1")
 
         if "PROTON_LOG" in self.env and nonzero(self.env["PROTON_LOG"]):
             self.env.setdefault("WINEDEBUG", "+timestamp,+pid,+tid,+seh,+unwind,+threadname,+debugstr,+loaddll,+mscoree")
@@ -3777,8 +3856,10 @@ if __name__ == "__main__":
 
     # 32-bit ddraw (D3D7/6/5/3) uses D7VK unless disabled, or wined3d is requested.
     # PROTON_USE_D7VK is no longer needed; D7VK proxies DirectDraw-only calls to Wine's ddraw.
-    g_compatdata.setup_ddraw("wined3d" not in g_session.compat_config and
-            "nod7vk" not in g_session.compat_config)
+    if (sys.argv[1] != "destroyprefix" and
+            os.path.isdir(os.path.join(g_compatdata.prefix_dir, "drive_c/windows/system32"))):
+        g_compatdata.setup_ddraw("wined3d" not in g_session.compat_config and
+                "nod7vk" not in g_session.compat_config)
 
     #determine mode
     rc = 0

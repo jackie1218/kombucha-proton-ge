@@ -1,0 +1,180 @@
+diff --git a/util.py b/util.py
+index a731ddc..ac62a09 100644
+--- a/util.py
++++ b/util.py
+@@ -1127,18 +1127,22 @@ def import_saves_folder(
+             )
+         return False
+ 
+-    # Create the symlink
++    # Create the symlink (or copy on NTFS / demo prefixes)
+     goal = Path(os.path.normpath(f'{protonprefix()}/drive_c/users/steamuser/{clean_rel_path}'))
+     # The goal is where we intend to create the symlink
+     if not goal.exists() and not goal.is_symlink():
+         # Create the necessary parent folders if needed
+         goal.parent.mkdir(parents=True, exist_ok=True)
+-        if not is_demo:
+-            goal.symlink_to(prefix, True)
+-            log.info(f'Created a symlink at `{goal}` to go to `{prefix}`')
+-        else:
+-            shutil.copytree(prefix, goal)
+-            log.info(f'Copied folder from `{prefix}` to `{goal}`')
++        use_copy = is_demo or _is_ntfs_prefix(protonprefix())
++        if not use_copy:
++            try:
++                goal.symlink_to(prefix, True)
++                log.info(f'Created a symlink at `{goal}` to go to `{prefix}`')
++                return True
++            except OSError:
++                pass
++        shutil.copytree(prefix, goal)
++        log.info(f'Copied folder from `{prefix}` to `{goal}`')
+         return True
+     elif not goal.is_symlink():
+         if is_demo and goal.is_dir():
+@@ -1232,10 +1236,65 @@ def get_steam_account_id() -> str | None:
+     return None
+ 
+ 
++def _get_proton_module() -> Any:
++    """Return the running proton __main__ module if its NTFS dosdevice helpers exist."""
++    main_mod = sys.modules.get('__main__')
++    if main_mod is not None and callable(getattr(main_mod, 'set_dosdevice', None)):
++        return main_mod
++    return None
++
++
++def _is_ntfs_prefix(prefix_path: Path | str) -> bool:
++    """Return True if prefix_path is on an NTFS/Windows filesystem."""
++    for var in ('PROTON_NTFS_COMPAT', 'WINE_NTFS_COMPAT'):
++        val = os.environ.get(var, '')
++        if val == '0':
++            return False
++        if val:
++            return True
++    proton_mod = _get_proton_module()
++    if proton_mod is not None and callable(getattr(proton_mod, 'is_ntfs_path', None)):
++        try:
++            return bool(proton_mod.is_ntfs_path(str(prefix_path)))
++        except OSError:
++            pass
++    pfx = Path(prefix_path)
++    dosdevices = pfx / 'dosdevices'
++    if (dosdevices / 'c.drive').is_file() and not (dosdevices / 'c:').exists():
++        return True
++    probe = pfx.resolve() if pfx.exists() else pfx
++    while not probe.exists() and probe != probe.parent:
++        probe = probe.parent
++    try:
++        st = os.lstat(probe)
++        target_dev = f'{os.major(st.st_dev)}:{os.minor(st.st_dev)}'
++        with open('/proc/self/mountinfo', encoding='utf-8', errors='replace') as f:
++            for line in f:
++                sep = line.find(' - ')
++                if sep == -1:
++                    continue
++                left = line[:sep].split()
++                if len(left) < 3 or left[2] != target_dev:
++                    continue
++                right = line[sep + 3 :].split()
++                if right:
++                    fstype = right[0]
++                    if (
++                        fstype in {'ntfs', 'ntfs3', 'fuseblk', 'vfat', 'msdos', 'exfat', 'fuse.exfat'}
++                        or fstype.startswith('fuse.ntfs')
++                        or fstype.startswith('fuse.lowntfs')
++                    ):
++                        return True
++                break
++    except OSError:
++        pass
++    return False
++
++
+ def create_dos_device(
+     letter: str = 'r', dev_type: DosDevice = DosDevice.CD_ROM, path: str = '/tmp'
+ ) -> bool:
+-    """Create a symlink to <path> in the dosdevices folder of the prefix and register it
++    """Create a dosdevice mapping to <path> in the dosdevices folder of the prefix and register it
+ 
+     Args:
+         letter (str, optional): Letter that the device gets assigned to, must be len = 1
+@@ -1248,12 +1307,30 @@ def create_dos_device(
+     """
+     assert len(letter) == 1
+ 
+-    dosdevice = protonprefix() / f'dosdevices/{letter}:'
+-    if dosdevice.exists():
+-        return False
++    pfx = protonprefix()
++    dosdevices_dir = pfx / 'dosdevices'
++    dev_name = f'{letter.lower()}:'
++    ntfs_pfx = _is_ntfs_prefix(pfx)
+ 
+-    # Create a symlink in dosdevices
+-    dosdevice.symlink_to(path, True)
++    proton_mod = _get_proton_module()
++    if proton_mod is not None and callable(getattr(proton_mod, 'dosdevice_exists', None)):
++        if proton_mod.dosdevice_exists(str(dosdevices_dir), dev_name, use_ntfs=ntfs_pfx):
++            return False
++        dosdevices_dir.mkdir(parents=True, exist_ok=True)
++        proton_mod.set_dosdevice(str(dosdevices_dir), dev_name, path, use_ntfs=ntfs_pfx)
++    else:
++        ntfs_file = dosdevices_dir / f'{letter.lower()}.drive'
++        legacy_link = dosdevices_dir / dev_name
++        if ntfs_file.is_file() or legacy_link.exists() or legacy_link.is_symlink():
++            return False
++        dosdevices_dir.mkdir(parents=True, exist_ok=True)
++        if ntfs_pfx:
++            ntfs_file.write_text(f'{path}\n', encoding='utf-8')
++        else:
++            try:
++                legacy_link.symlink_to(path, True)
++            except OSError:
++                ntfs_file.write_text(f'{path}\n', encoding='utf-8')
+ 
+     # designate device as CD-ROM, requires 64-bit access
+     regedit_add(
+diff --git a/utilities.py b/utilities.py
+index dc27278..5cd5b9c 100644
+--- a/utilities.py
++++ b/utilities.py
+@@ -33,6 +33,27 @@ def _is_directory_empty(dir_path: str) -> bool:
+     return not any(os.scandir(dir_path))
+ 
+ 
++def _read_dosdevice_target(dosdevices: str, drive: str) -> str | None:
++    """Read an existing dosdevice target from an NTFS .drive file or POSIX symlink."""
++    if len(drive) == 2 and drive[0].isalpha() and drive[1] == ':':
++        ntfs_file = os.path.join(dosdevices, f'{drive[0].lower()}.drive')
++        if os.path.isfile(ntfs_file) and not os.path.islink(ntfs_file):
++            try:
++                with open(ntfs_file, encoding='utf-8') as f:
++                    target = f.read().strip()
++                if target:
++                    return target
++            except OSError:
++                pass
++    link = os.path.join(dosdevices, drive)
++    if os.path.islink(link):
++        try:
++            return os.readlink(link)
++        except OSError:
++            pass
++    return None
++
++
+ def setup_mount_drives(func: Callable[[str, str, str], None]) -> None:
+     """Set up mount point drives for proton."""
+     if os.environ.get('UMU_ID', ''):
+@@ -50,8 +71,8 @@ def setup_mount_drives(func: Callable[[str, str, str], None]) -> None:
+             if not os.access(directory, os.R_OK) or _is_directory_empty(directory):
+                 continue
+             # Keep a drive letter the user pointed somewhere else, e.g. in winecfg
+-            link = os.path.join(dosdevices, drive)
+-            if os.path.islink(link) and os.readlink(link) != directory:
++            existing = _read_dosdevice_target(dosdevices, drive)
++            if existing is not None and existing != directory:
+                 continue
+             func('gamedrive', drive, directory)
+ 
