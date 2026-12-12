@@ -2,16 +2,16 @@ diff --git a/dlls/ntdll/unix/file.c b/dlls/ntdll/unix/file.c
 index eb526f6aa9a..2925252b6c8 100644
 --- a/dlls/ntdll/unix/file.c
 +++ b/dlls/ntdll/unix/file.c
-@@ -3457,6 +3457,8 @@ static NTSTATUS lookup_unix_name( const WCHAR *name, int name_len, char **buffer
-     struct stat st;
+@@ -4134,6 +4134,8 @@ static NTSTATUS lookup_unix_name( int root_fd, OBJECT_ATTRIBUTES *attr, UNICODE_
      char *unix_name = *buffer;
      const WCHAR *ptr, *end;
+     BOOL win_names;
 +    static const char *skip_search;
 +    static int skip_search_initialized;
  
-     /* check syntax of individual components */
+     /* strip default data stream suffix ::$DATA on final component */
  
-@@ -3503,6 +3505,16 @@ static NTSTATUS lookup_unix_name( const WCHAR *name, int name_len, char **buffer
+@@ -4217,6 +4219,17 @@ static NTSTATUS lookup_unix_name( int root_fd, OBJECT_ATTRIBUTES *attr, UNICODE_
      if (is_unix && (disposition == FILE_OPEN || disposition == FILE_OVERWRITE))
          return STATUS_OBJECT_NAME_NOT_FOUND;
  
@@ -25,6 +25,7 @@ index eb526f6aa9a..2925252b6c8 100644
 +    }
 +    if (skip_search && strcasestr(unix_name, skip_search) && disposition == FILE_OPEN)
 +        return STATUS_OBJECT_NAME_NOT_FOUND;
-     /* now do it component by component */
++
+     if (pos > 0) unix_name[pos] = 0;
+     else unix_name[0] = 0;
  
-     while (name_len)

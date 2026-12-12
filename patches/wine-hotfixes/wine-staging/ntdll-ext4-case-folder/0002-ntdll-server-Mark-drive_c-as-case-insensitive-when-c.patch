@@ -95,11 +95,11 @@ index 112157b0dd702ffabb121502ec7ca3573069ba90..ebd1b33c1469cc63f3ec6fe1180eb69f
  /***********************************************************************
   *           setup_config_dir
   *
-@@ -1361,6 +1419,7 @@ static int setup_config_dir(void)
+@@ -1423,6 +1481,7 @@ static int setup_config_dir(void)
      if (!mkdir( "dosdevices", 0777 ))
      {
          mkdir( "drive_c", 0777 );
 +        set_case_insensitive( "drive_c" );
-         symlink( "../drive_c", "dosdevices/c:" );
-         symlink( "/", "dosdevices/z:" );
+         wine_set_dosdev( "dosdevices", "c:", "../drive_c" );
+         wine_set_dosdev( "dosdevices", "z:", "/" );
      }
