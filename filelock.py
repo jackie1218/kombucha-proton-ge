@@ -30,6 +30,7 @@ A platform independent file lock that supports the with-statement.
 
 # Modules
 # ------------------------------------------------
+import errno
 import logging
 import os
 import threading
@@ -377,29 +378,99 @@ class WindowsFileLock(BaseFileLock):
 class UnixFileLock(BaseFileLock):
     """
     Uses the :func:`fcntl.flock` to hard lock the lock file on unix systems.
+    Falls back to an exclusive soft lockfile if the filesystem does not support
+    ``flock`` (e.g. some NTFS/FUSE/network mounts).
     """
 
+    _FLOCK_UNSUPPORTED_ERRNOS = (
+        errno.ENOSYS,
+        errno.EOPNOTSUPP,
+        errno.ENOLCK,
+        errno.EINVAL,
+        errno.EACCES,
+    )
+
+    def __init__(self, lock_file, timeout = -1):
+        super(UnixFileLock, self).__init__(lock_file, timeout = timeout)
+        self._flock_unsupported = False
+        self._soft_lock_path = None
+
+    def _acquire_soft_lock(self, fallback_fd = None):
+        soft_path = self._lock_file + ".soft"
+        open_mode = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_TRUNC
+        try:
+            soft_fd = os.open(soft_path, open_mode)
+        except OSError as e:
+            if e.errno == errno.EEXIST:
+                if fallback_fd is not None:
+                    os.close(fallback_fd)
+                return
+            if e.errno in self._FLOCK_UNSUPPORTED_ERRNOS:
+                # Filesystem rejects both flock and O_EXCL; keep or open an fd
+                # without flock/O_EXCL so repeated acquire() calls do not hang or fail.
+                if fallback_fd is None:
+                    fallback_fd = os.open(self._lock_file, os.O_RDWR | os.O_CREAT | os.O_TRUNC)
+                self._soft_lock_path = None
+                self._lock_file_fd = fallback_fd
+                return
+            if fallback_fd is not None:
+                os.close(fallback_fd)
+            raise
+        else:
+            if fallback_fd is not None:
+                os.close(fallback_fd)
+            self._soft_lock_path = soft_path
+            self._lock_file_fd = soft_fd
+
     def _acquire(self):
+        if self._flock_unsupported:
+            self._acquire_soft_lock()
+            return None
+
         open_mode = os.O_RDWR | os.O_CREAT | os.O_TRUNC
         fd = os.open(self._lock_file, open_mode)
 
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except (IOError, OSError):
-            os.close(fd)
+        except (IOError, OSError) as e:
+            if e.errno in (errno.EAGAIN, errno.EWOULDBLOCK, errno.EINTR):
+                os.close(fd)
+            elif e.errno in self._FLOCK_UNSUPPORTED_ERRNOS:
+                self._flock_unsupported = True
+                logger().warning(
+                    "flock unsupported on %s (%s); falling back to soft lockfile",
+                    self._lock_file, e
+                )
+                self._acquire_soft_lock(fallback_fd = fd)
+            else:
+                os.close(fd)
+                raise
         else:
             self._lock_file_fd = fd
         return None
 
     def _release(self):
-        # Do not remove the lockfile:
+        # Do not remove the lockfile when using flock:
         #
         #   https://github.com/benediktschmitt/py-filelock/issues/31
         #   https://stackoverflow.com/questions/17708885/flock-removing-locked-file-without-race-condition
         fd = self._lock_file_fd
         self._lock_file_fd = None
-        fcntl.flock(fd, fcntl.LOCK_UN)
-        os.close(fd)
+        if self._flock_unsupported:
+            os.close(fd)
+            if self._soft_lock_path is not None:
+                soft_path = self._soft_lock_path
+                self._soft_lock_path = None
+                try:
+                    os.remove(soft_path)
+                except OSError:
+                    pass
+        else:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            except (IOError, OSError):
+                pass
+            os.close(fd)
         return None
 
 # Soft lock

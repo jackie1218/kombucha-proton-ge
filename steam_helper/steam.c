@@ -501,6 +501,13 @@ static HANDLE run_process(BOOL *should_await, BOOL game_process)
         }
 
         dos = wine_get_dos_file_name(scratchA);
+        if (!dos)
+        {
+            WINE_ERR("Failed to convert unix path %s to DOS file name\n", wine_dbgstr_a(scratchA));
+            free(scratchA);
+            free(scratchW);
+            goto run;
+        }
 
         CoInitialize(NULL);
 

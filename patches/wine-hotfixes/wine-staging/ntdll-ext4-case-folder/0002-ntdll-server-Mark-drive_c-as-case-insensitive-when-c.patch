@@ -9,14 +9,14 @@ Content-Transfer-Encoding: 8bit
 Wine-Bug: https://bugs.winehq.org/show_bug.cgi?id=47099
 Signed-off-by: Gabriel Ivăncescu <gabrielopcode@gmail.com>
 ---
- dlls/ntdll/unix/server.c | 43 +++++++++++++++++++++++++++++++++++++++++++
- 1 file changed, 43 insertions(+)
+ dlls/ntdll/unix/server.c | 59 +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 59 insertions(+)
 
 diff --git a/dlls/ntdll/unix/server.c b/dlls/ntdll/unix/server.c
 index 112157b0dd702ffabb121502ec7ca3573069ba90..ebd1b33c1469cc63f3ec6fe1180eb69ff455504f 100644
 --- a/dlls/ntdll/unix/server.c
 +++ b/dlls/ntdll/unix/server.c
-@@ -49,6 +49,10 @@
+@@ -49,6 +49,13 @@
  #ifdef HAVE_SYS_UN_H
  #include <sys/un.h>
  #endif
@@ -24,10 +24,13 @@ index 112157b0dd702ffabb121502ec7ca3573069ba90..ebd1b33c1469cc63f3ec6fe1180eb69f
 +#ifdef HAVE_LINUX_IOCTL_H
 +#include <linux/ioctl.h>
 +#endif
++#ifdef __linux__
++#include <sys/statfs.h>
++#endif
  #ifdef HAVE_SYS_PRCTL_H
  # include <sys/prctl.h>
  #endif
-@@ -88,6 +92,22 @@ WINE_DECLARE_DEBUG_CHANNEL(syscall);
+@@ -88,6 +95,22 @@ WINE_DECLARE_DEBUG_CHANNEL(syscall);
  WINE_DECLARE_DEBUG_CHANNEL(client);
  WINE_DECLARE_DEBUG_CHANNEL(ftrace);
  
@@ -50,7 +53,7 @@ index 112157b0dd702ffabb121502ec7ca3573069ba90..ebd1b33c1469cc63f3ec6fe1180eb69f
  #ifndef MSG_CMSG_CLOEXEC
  #define MSG_CMSG_CLOEXEC 0
  #endif
-@@ -1325,6 +1345,28 @@ static const char *init_server_dir( dev_t dev, ino_t ino )
+@@ -1325,6 +1348,41 @@ static const char *init_server_dir( dev_t dev, ino_t ino )
  }
  
  
@@ -62,10 +65,23 @@ index 112157b0dd702ffabb121502ec7ca3573069ba90..ebd1b33c1469cc63f3ec6fe1180eb69f
 +static void set_case_insensitive(const char *dir)
 +{
 +#if defined(EXT2_IOC_GETFLAGS) && defined(EXT2_IOC_SETFLAGS) && defined(EXT4_CASEFOLD_FL)
-+    int flags, fd;
++    unsigned long flags = 0;
++    struct statfs sfs;
++    int fd;
 +
-+    if ((fd = open(dir, O_RDONLY | O_NONBLOCK | O_LARGEFILE)) == -1)
++    if ((fd = open(dir, O_RDONLY | O_DIRECTORY | O_NONBLOCK | O_LARGEFILE)) == -1)
 +        return;
++    /* Skip NTFS / FUSE / FAT / exFAT where ext4 casefold ioctls are inapplicable. */
++    if (!fstatfs(fd, &sfs) &&
++        (sfs.f_type == 0x5346544eUL || /* NTFS_SB_MAGIC */
++         sfs.f_type == 0x7366746eUL || /* NTFS3_SUPER_MAGIC */
++         sfs.f_type == 0x65735546UL || /* FUSE_SUPER_MAGIC */
++         sfs.f_type == 0x00004d44UL || /* MSDOS_SUPER_MAGIC */
++         sfs.f_type == 0x2011bab0UL))  /* EXFAT_SUPER_MAGIC */
++    {
++        close(fd);
++        return;
++    }
 +    if (ioctl(fd, EXT2_IOC_GETFLAGS, &flags) != -1 && !(flags & EXT4_CASEFOLD_FL))
 +    {
 +        flags |= EXT4_CASEFOLD_FL;
@@ -79,7 +95,7 @@ index 112157b0dd702ffabb121502ec7ca3573069ba90..ebd1b33c1469cc63f3ec6fe1180eb69f
  /***********************************************************************
   *           setup_config_dir
   *
-@@ -1361,6 +1403,7 @@ static int setup_config_dir(void)
+@@ -1361,6 +1419,7 @@ static int setup_config_dir(void)
      if (!mkdir( "dosdevices", 0777 ))
      {
          mkdir( "drive_c", 0777 );

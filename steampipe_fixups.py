@@ -6,10 +6,12 @@
 #Steampipe, the original file properties can be restored using this same
 #script.
 
+import errno
 import json
 import os
 import secrets
 import stat
+import sys
 
 DEFAULT_MANIFEST_NAME = "steampipe_fixups.json"
 
@@ -87,14 +89,22 @@ def do_restore(path, manifest):
 
     for file_ in no_write_paths:
         this_file = os.path.join(path, file_)
-        stat_result = os.lstat(this_file)
-        os.chmod(this_file,
-                stat_result.st_mode & ~(stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH))
+        try:
+            stat_result = os.lstat(this_file)
+            if stat.S_ISLNK(stat_result.st_mode):
+                continue
+            os.chmod(this_file,
+                    stat_result.st_mode & ~(stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH))
+        except OSError as e:
+            if e.errno in (errno.EPERM, errno.EACCES, errno.EOPNOTSUPP, errno.EROFS,
+                           errno.ENOSYS, errno.EINVAL):
+                sys.stderr.write("steampipe_fixups: warning: unable to chmod '{}': {}\n".format(this_file, e))
+            else:
+                raise
 
     return 0
 
 if __name__ == '__main__':
-    import sys
     if len(sys.argv) < 3 or len(sys.argv) > 4:
         usage()
         sys.exit(1)

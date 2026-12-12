@@ -5,6 +5,7 @@
 "Helper module for building the default prefix"
 
 import os
+import shutil
 import subprocess
 import re
 
@@ -117,13 +118,49 @@ def filter_registry(filename):
 
     os.rename(filename + '.tmp', filename)
 
-#steampipe can't handle filenames with colons, so we remove them here
-#and restore them in the proton script
+_NTFS_INVALID_CHARS = frozenset('<>:"/\\|?*')
+_NTFS_RESERVED_NAMES = frozenset(
+    {"CON", "PRN", "AUX", "NUL"}
+    | {f"COM{i}" for i in range(1, 10)}
+    | {f"LPT{i}" for i in range(1, 10)}
+)
+
+def is_valid_ntfs_name(name):
+    if not name or not isinstance(name, str):
+        return False
+    try:
+        utf16_len = len(name.encode("utf-16-le")) // 2
+    except UnicodeEncodeError:
+        return False
+    if utf16_len == 0 or utf16_len > 255:
+        return False
+    if name[-1] in (".", " "):
+        return False
+    for ch in name:
+        if ord(ch) < 0x20 or ch in _NTFS_INVALID_CHARS:
+            return False
+    base = name.split(".", 1)[0].rstrip(" ").upper()
+    if base in _NTFS_RESERVED_NAMES:
+        return False
+    return True
+
+# Steampipe and Windows/NTFS filesystems can't handle filenames with colons,
+# illegal NTFS characters, or reserved DOS device names (com1-9, lpt1-9, etc.),
+# so we remove them here and restore them in the proton script.
 def fixup_drive_links(default_pfx_dir):
-    for walk_dir, dirs, files in os.walk(os.path.join(default_pfx_dir, "dosdevices")):
-        for dir_ in dirs:
-            if ":" in dir_:
-                os.remove(os.path.join(walk_dir, dir_))
+    dosdevices_dir = os.path.join(default_pfx_dir, "dosdevices")
+    if not os.path.isdir(dosdevices_dir):
+        return
+    for walk_dir, dirs, files in os.walk(dosdevices_dir):
+        for entry in list(dirs) + list(files):
+            if not is_valid_ntfs_name(entry):
+                entry_path = os.path.join(walk_dir, entry)
+                if os.path.isdir(entry_path) and not os.path.islink(entry_path):
+                    shutil.rmtree(entry_path)
+                else:
+                    os.remove(entry_path)
+                if entry in dirs:
+                    dirs.remove(entry)
 
 def make_default_pfx(default_pfx_dir, dist_dir, arm64):
     local_env = dict(os.environ)

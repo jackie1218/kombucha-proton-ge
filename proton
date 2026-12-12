@@ -109,6 +109,402 @@ if "PROTON_ADD_CONFIG" in os.environ:
     except:
         pass
 
+_ntfs_dev_cache = {}
+_NTFS_FSTYPES = frozenset({
+    "ntfs",
+    "ntfs3",
+    "fuseblk",
+    "vfat",
+    "msdos",
+    "exfat",
+    "fuse.exfat",
+})
+_NTFS_INVALID_CHARS = frozenset('<>:"/\\|?*')
+_NTFS_RESERVED_NAMES = frozenset(
+    {"CON", "PRN", "AUX", "NUL"}
+    | {f"COM{i}" for i in range(1, 10)}
+    | {f"LPT{i}" for i in range(1, 10)}
+)
+
+def _ntfs_env_enabled():
+    for var in ("PROTON_NTFS_COMPAT", "WINE_NTFS_COMPAT"):
+        val = os.environ.get(var, "")
+        if len(val) > 0 and val != "0":
+            return True
+    return False
+
+def _is_ntfs_dev(dev):
+    cached = _ntfs_dev_cache.get(dev)
+    if cached is not None:
+        return cached
+    target_dev = f"{os.major(dev)}:{os.minor(dev)}"
+    result = False
+    try:
+        with open("/proc/self/mountinfo", "r", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                sep_idx = line.find(" - ")
+                if sep_idx == -1:
+                    continue
+                left_parts = line[:sep_idx].split()
+                if len(left_parts) < 3 or left_parts[2] != target_dev:
+                    continue
+                right_parts = line[sep_idx + 3:].split()
+                if not right_parts:
+                    continue
+                fstype = right_parts[0]
+                if (fstype in _NTFS_FSTYPES or
+                        fstype.startswith("fuse.ntfs") or
+                        fstype.startswith("fuse.lowntfs")):
+                    result = True
+                break
+    except OSError:
+        result = False
+    _ntfs_dev_cache[dev] = result
+    return result
+
+def is_ntfs_path(path):
+    if _ntfs_env_enabled():
+        return True
+    if not path:
+        return False
+    try:
+        probe = os.path.abspath(os.fspath(path))
+    except (TypeError, ValueError, OSError):
+        return False
+    while True:
+        try:
+            lst = os.lstat(probe)
+            if _is_ntfs_dev(lst.st_dev):
+                return True
+            if stat.S_ISLNK(lst.st_mode):
+                try:
+                    st = os.stat(probe)
+                    return _is_ntfs_dev(st.st_dev)
+                except OSError:
+                    return False
+            return False
+        except OSError as e:
+            if e.errno != errno.ENOENT:
+                return False
+            parent = os.path.dirname(probe)
+            if not parent or parent == probe:
+                return False
+            probe = parent
+
+def is_valid_ntfs_name(name):
+    if not name or not isinstance(name, str):
+        return False
+    try:
+        utf16_len = len(name.encode("utf-16-le")) // 2
+    except UnicodeEncodeError:
+        return False
+    if utf16_len == 0 or utf16_len > 255:
+        return False
+    if name[-1] in (".", " "):
+        return False
+    for ch in name:
+        if ord(ch) < 0x20 or ch in _NTFS_INVALID_CHARS:
+            return False
+    base = name.split(".", 1)[0].rstrip(" ").upper()
+    if base in _NTFS_RESERVED_NAMES:
+        return False
+    return True
+
+def dosdev_ntfs_name(dev):
+    if not dev:
+        raise ValueError("Empty DOS device name")
+    if len(dev) == 2 and dev[0].isascii() and dev[0].isalpha() and dev[1] == ":":
+        return dev[0].lower() + ".drive"
+    if len(dev) == 3 and dev[0].isascii() and dev[0].isalpha() and dev[1] == ":" and dev[2] == ":":
+        return dev[0].lower() + ".device"
+    out = []
+    for ch in dev:
+        code = ord(ch)
+        if "A" <= ch <= "Z":
+            ch = chr(code - ord("A") + ord("a"))
+        if code < 0x20 or ch in _NTFS_INVALID_CHARS:
+            ch = "_"
+        out.append(ch)
+    while out and out[-1] in (".", " "):
+        out[-1] = "_"
+    return "dev_" + "".join(out)
+
+def _read_dosdevice_file(path):
+    try:
+        if os.path.islink(path) or not os.path.isfile(path):
+            return None
+        with open(path, "r", encoding="utf-8") as f:
+            data = f.read().rstrip("\r\n")
+        return data if data else None
+    except OSError:
+        return None
+
+def _write_dosdevice_file(path, target):
+    if os.path.islink(path):
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+    if _read_dosdevice_file(path) == target:
+        return
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(target + "\n")
+
+def dosdevice_exists(dosdevices_dir, dev, use_ntfs=None):
+    if use_ntfs is None:
+        use_ntfs = is_ntfs_path(dosdevices_dir)
+    safe_path = os.path.join(dosdevices_dir, dosdev_ntfs_name(dev))
+    legacy_path = os.path.join(dosdevices_dir, dev)
+    if not os.path.islink(safe_path) and os.path.isfile(safe_path):
+        return True
+    if not use_ntfs and os.path.lexists(legacy_path):
+        return True
+    return False
+
+def set_dosdevice(dosdevices_dir, dev, target, use_ntfs=None):
+    os.makedirs(dosdevices_dir, exist_ok=True)
+    if not target:
+        remove_dosdevice(dosdevices_dir, dev)
+        return
+    if use_ntfs is None:
+        use_ntfs = is_ntfs_path(dosdevices_dir)
+    safe_name = dosdev_ntfs_name(dev)
+    safe_path = os.path.join(dosdevices_dir, safe_name)
+    legacy_path = os.path.join(dosdevices_dir, dev)
+    if use_ntfs or (not os.path.islink(safe_path) and os.path.isfile(safe_path)):
+        _write_dosdevice_file(safe_path, target)
+        if legacy_path != safe_path and os.path.lexists(legacy_path):
+            try:
+                os.unlink(legacy_path)
+            except OSError:
+                pass
+        return
+    if os.path.islink(legacy_path) and os.readlink(legacy_path) == target:
+        return
+    try:
+        if os.path.lexists(legacy_path):
+            os.unlink(legacy_path)
+        os.symlink(target, legacy_path)
+    except OSError:
+        _write_dosdevice_file(safe_path, target)
+        if legacy_path != safe_path and os.path.lexists(legacy_path):
+            try:
+                os.unlink(legacy_path)
+            except OSError:
+                pass
+
+def remove_dosdevice(dosdevices_dir, dev):
+    candidates = [os.path.join(dosdevices_dir, dev)]
+    try:
+        safe_path = os.path.join(dosdevices_dir, dosdev_ntfs_name(dev))
+        if safe_path not in candidates:
+            candidates.append(safe_path)
+    except ValueError:
+        pass
+    for path in candidates:
+        try:
+            if os.path.lexists(path):
+                os.unlink(path)
+        except OSError:
+            pass
+
+def cleanup_invalid_dosdevices(dosdevices_dir, force=False):
+    if not os.path.isdir(dosdevices_dir):
+        return
+    if not force and not is_ntfs_path(dosdevices_dir):
+        return
+    try:
+        entries = os.listdir(dosdevices_dir)
+    except OSError:
+        return
+    for entry in entries:
+        if is_valid_ntfs_name(entry):
+            continue
+        legacy_path = os.path.join(dosdevices_dir, entry)
+        try:
+            safe_name = dosdev_ntfs_name(entry)
+            safe_path = os.path.join(dosdevices_dir, safe_name)
+            if not os.path.lexists(safe_path) and os.path.islink(legacy_path):
+                target = os.readlink(legacy_path)
+                if target:
+                    _write_dosdevice_file(safe_path, target)
+        except (OSError, ValueError):
+            pass
+        try:
+            if os.path.isdir(legacy_path) and not os.path.islink(legacy_path):
+                shutil.rmtree(legacy_path, ignore_errors=True)
+            else:
+                os.unlink(legacy_path)
+        except OSError:
+            pass
+
+def strip_invalid_dosdevices(dosdevices_dir):
+    if not os.path.isdir(dosdevices_dir):
+        return
+    try:
+        entries = os.listdir(dosdevices_dir)
+    except OSError:
+        return
+    for entry in entries:
+        if not is_valid_ntfs_name(entry):
+            entry_path = os.path.join(dosdevices_dir, entry)
+            try:
+                if os.path.isdir(entry_path) and not os.path.islink(entry_path):
+                    shutil.rmtree(entry_path, ignore_errors=True)
+                else:
+                    os.unlink(entry_path)
+            except OSError:
+                pass
+
+def _find_case_insensitive_entry(parent_dir, name):
+    try:
+        entries = os.listdir(parent_dir)
+    except OSError:
+        return None
+    if name in entries:
+        return name
+    lower = name.lower()
+    for entry in entries:
+        if entry.lower() == lower:
+            return entry
+    return None
+
+def _remove_case_colliding_entry(dst_path):
+    parent = os.path.dirname(dst_path)
+    base = os.path.basename(dst_path)
+    if not parent or not base or not os.path.isdir(parent):
+        return
+    try:
+        entries = os.listdir(parent)
+    except OSError:
+        return
+    lower = base.lower()
+    for entry in entries:
+        if entry != base and entry.lower() == lower:
+            other = os.path.join(parent, entry)
+            try:
+                if os.path.lexists(dst_path) and os.path.samefile(other, dst_path):
+                    continue
+            except OSError:
+                pass
+            if os.path.isfile(other) or os.path.islink(other):
+                try:
+                    os.unlink(other)
+                except OSError:
+                    pass
+
+def _copy_file_no_xattr(src, dst):
+    if is_ntfs_path(dst):
+        _remove_case_colliding_entry(dst)
+    if os.path.lexists(dst):
+        try:
+            os.unlink(dst)
+        except OSError:
+            pass
+    shutil.copyfile(src, dst)
+    try:
+        st = os.stat(src)
+        os.utime(dst, ns=(st.st_atime_ns, st.st_mtime_ns))
+    except OSError:
+        pass
+    try:
+        st_dst = os.lstat(dst)
+        os.chmod(dst, st_dst.st_mode | stat.S_IWUSR | stat.S_IWGRP)
+    except OSError:
+        pass
+
+def _copy_tree_no_xattr(src, dst):
+    dst_ntfs = is_ntfs_path(dst)
+    os.makedirs(dst, exist_ok=True)
+    for root, dirs, files in os.walk(src):
+        rel = os.path.relpath(root, src)
+        dst_root = dst if rel == "." else os.path.join(dst, rel)
+        os.makedirs(dst_root, exist_ok=True)
+        for d in list(dirs):
+            if dst_ntfs and not is_valid_ntfs_name(d):
+                dirs.remove(d)
+                continue
+            src_d = os.path.join(root, d)
+            if os.path.islink(src_d):
+                dirs.remove(d)
+                continue
+            os.makedirs(os.path.join(dst_root, d), exist_ok=True)
+        for f in files:
+            if dst_ntfs and not is_valid_ntfs_name(f):
+                continue
+            src_f = os.path.join(root, f)
+            dst_f = os.path.join(dst_root, f)
+            if os.path.islink(src_f) and not os.path.exists(src_f):
+                continue
+            if os.path.isdir(src_f):
+                continue
+            _copy_file_no_xattr(src_f, dst_f)
+
+def _copy_prefix_tree(src, dst):
+    src_str = os.fspath(src)
+    dst_str = os.fspath(dst)
+    if not is_ntfs_path(dst_str):
+        shutil.copytree(src_str, dst_str, dirs_exist_ok=True, symlinks=True)
+        return
+
+    src_real = os.path.realpath(src_str)
+    os.makedirs(dst_str, exist_ok=True)
+    for root, dirs, files in os.walk(src_str):
+        rel = os.path.relpath(root, src_str)
+        dst_root = dst_str if rel == "." else os.path.join(dst_str, rel)
+        os.makedirs(dst_root, exist_ok=True)
+
+        # Never dereference dosdevices/ symlinks (e.g. z: -> /); convert them
+        # to NTFS-safe dosdevice target files instead.
+        if os.path.basename(root) == "dosdevices" and (rel == "dosdevices" or rel == os.path.join("pfx", "dosdevices")):
+            for entry in list(dirs) + list(files):
+                src_entry = os.path.join(root, entry)
+                if os.path.islink(src_entry):
+                    try:
+                        target = os.readlink(src_entry)
+                        if target:
+                            set_dosdevice(dst_root, entry, target, use_ntfs=True)
+                    except OSError:
+                        pass
+                elif os.path.isfile(src_entry) and is_valid_ntfs_name(entry):
+                    _copy_file_no_xattr(src_entry, os.path.join(dst_root, entry))
+            dirs[:] = []
+            continue
+
+        for d in list(dirs):
+            src_d = os.path.join(root, d)
+            if not is_valid_ntfs_name(d):
+                dirs.remove(d)
+                continue
+            if os.path.islink(src_d):
+                dirs.remove(d)
+                # Avoid infinite loops or duplicating internal prefix directories
+                if os.path.isdir(src_d):
+                    target_real = os.path.realpath(src_d)
+                    if not (target_real == src_real or target_real.startswith(src_real + os.sep)):
+                        _copy_tree_no_xattr(src_d, os.path.join(dst_root, d))
+                continue
+            os.makedirs(os.path.join(dst_root, d), exist_ok=True)
+
+        for f in files:
+            if not is_valid_ntfs_name(f):
+                continue
+            src_f = os.path.join(root, f)
+            dst_f = os.path.join(dst_root, f)
+            if os.path.islink(src_f):
+                if not os.path.exists(src_f) or os.path.isdir(src_f):
+                    continue
+            _copy_file_no_xattr(src_f, dst_f)
+
+    for dosdev_rel in ("dosdevices", os.path.join("pfx", "dosdevices")):
+        dosdev_dir = os.path.join(dst_str, dosdev_rel)
+        if os.path.isdir(dosdev_dir):
+            cleanup_invalid_dosdevices(dosdev_dir, force=True)
+            if not dosdevice_exists(dosdev_dir, "c:", use_ntfs=True):
+                set_dosdevice(dosdev_dir, "c:", "../drive_c", use_ntfs=True)
+            if not dosdevice_exists(dosdev_dir, "z:", use_ntfs=True):
+                set_dosdevice(dosdev_dir, "z:", "/", use_ntfs=True)
+
 def empty_directory(path):
     # Walk through the directory structure top-down (False)
     for root, dirs, files in os.walk(path, topdown=False):
@@ -150,8 +546,7 @@ if os.getenv("SteamDeck") == "1" and os.getenv("COPYPREFIX") == "1":
             empty_directory(steamdeck_compatdata)
 
         # Copy the "compatdata/<steam game>" folder to the destination directory
-        # Use dirs_exist_ok=True to avoid FileExistsError if the destination directory already exists
-        shutil.copytree(compatdata_path, steamdeck_compatdata, dirs_exist_ok=True, symlinks=True)
+        _copy_prefix_tree(compatdata_path, steamdeck_compatdata)
 
     # Check if the "shadercache/<steam game>" folder exists and is not empty
     shadercache_path = parent_directory / "shadercache" / str(os.environ.get("SteamAppId", 0))
@@ -165,8 +560,7 @@ if os.getenv("SteamDeck") == "1" and os.getenv("COPYPREFIX") == "1":
             empty_directory(steamdeck_shadercache)
 
         # Copy the "shadercache/<steam game>" folder to the destination directory
-        # Use dirs_exist_ok=True to avoid FileExistsError if the destination directory already exists
-        shutil.copytree(shadercache_path, steamdeck_shadercache, dirs_exist_ok=True, symlinks=True)
+        _copy_prefix_tree(shadercache_path, steamdeck_shadercache)
 
 # source = steamdeck prefix location, destination = game partition
 # From steamdeck to game partition (steamdeck disabled)
@@ -189,8 +583,7 @@ if os.getenv("SteamDeck") == "0" or "SteamDeck" not in os.environ:
                 empty_directory(compatdata_path)
 
             # Copy the steamdeck_compatdata to the compatdata_path
-            # Use dirs_exist_ok=True to avoid FileExistsError if the destination directory already exists
-            shutil.copytree(steamdeck_compatdata, compatdata_path, dirs_exist_ok=True, symlinks=True)
+            _copy_prefix_tree(steamdeck_compatdata, compatdata_path)
 
         # Similar logic for shadercache
         steamdeck_shadercache = Path(os.environ["STEAM_BASE_FOLDER"]) / "steamapps" / "shadercache" / str(os.environ.get("SteamAppId", 0))
@@ -204,8 +597,7 @@ if os.getenv("SteamDeck") == "0" or "SteamDeck" not in os.environ:
                 empty_directory(shadercache_path)
 
             # Copy the steamdeck_shadercache to the shadercache_path
-            # Use dirs_exist_ok=True to avoid FileExistsError if the destination directory already exists
-            shutil.copytree(steamdeck_shadercache, shadercache_path, dirs_exist_ok=True, symlinks=True)
+            _copy_prefix_tree(steamdeck_shadercache, shadercache_path)
 
 def file_exists(s, *, follow_symlinks):
     if follow_symlinks:
@@ -336,6 +728,14 @@ def merge_user_dir(src, dst):
         else:
             extant_dirs += dst_dir
 
+_IGNORABLE_META_ERRNOS = (
+    errno.EPERM,
+    errno.EACCES,
+    errno.EOPNOTSUPP,
+    errno.ENOSYS,
+    errno.EINVAL,
+)
+
 def try_copy(src, dst, prefix=None, add_write_perm=True, copy_metadata=False, optional=False,
              follow_symlinks=True, track_file=None, link_debug=False):
     try:
@@ -345,35 +745,86 @@ def try_copy(src, dst, prefix=None, add_write_perm=True, copy_metadata=False, op
         if os.path.isdir(dst):
             dst = os.path.join(dst, os.path.basename(src))
 
+        dst_ntfs = is_ntfs_path(dst)
+        if dst_ntfs:
+            _remove_case_colliding_entry(dst)
+
         if file_exists(dst, follow_symlinks=False):
             os.remove(dst)
         elif track_file and prefix is not None:
             track_file.write(os.path.relpath(dst, prefix) + '\n')
 
+        copied_as_symlink = False
         if os.path.islink(src) and not follow_symlinks:
-            shutil.copyfile(src, dst, follow_symlinks=False)
+            if dst_ntfs:
+                if os.path.isdir(src):
+                    _copy_tree_no_xattr(src, dst)
+                    return
+                elif file_exists(src, follow_symlinks=True):
+                    copyfile(src, dst)
+                else:
+                    return
+            else:
+                try:
+                    shutil.copyfile(src, dst, follow_symlinks=False)
+                    copied_as_symlink = True
+                except OSError:
+                    if os.path.isdir(src):
+                        _copy_tree_no_xattr(src, dst)
+                        return
+                    elif file_exists(src, follow_symlinks=True):
+                        copyfile(src, dst)
+                    else:
+                        return
         else:
             copyfile(src, dst)
 
-        if copy_metadata:
-            shutil.copystat(src, dst, follow_symlinks=follow_symlinks)
+        if dst_ntfs:
+            if copy_metadata:
+                try:
+                    st = os.stat(src)
+                    os.utime(dst, ns=(st.st_atime_ns, st.st_mtime_ns))
+                except OSError as e:
+                    if e.errno not in _IGNORABLE_META_ERRNOS:
+                        log('Error while copying mtime to \"' + dst + '\": ' + str(e))
         else:
-            shutil.copymode(src, dst, follow_symlinks=follow_symlinks)
+            try:
+                if copy_metadata:
+                    shutil.copystat(src, dst, follow_symlinks=follow_symlinks and not copied_as_symlink)
+                else:
+                    shutil.copymode(src, dst, follow_symlinks=follow_symlinks and not copied_as_symlink)
+            except OSError as e:
+                if e.errno in _IGNORABLE_META_ERRNOS:
+                    log('Error while copying metadata to \"' + dst + '\": ' + str(e))
+                else:
+                    raise
 
-        if add_write_perm:
-            new_mode = os.lstat(dst).st_mode | stat.S_IWUSR | stat.S_IWGRP
-            os.chmod(dst, new_mode)
+        if add_write_perm and not os.path.islink(dst):
+            try:
+                new_mode = os.lstat(dst).st_mode | stat.S_IWUSR | stat.S_IWGRP
+                os.chmod(dst, new_mode)
+            except OSError as e:
+                if e.errno in _IGNORABLE_META_ERRNOS:
+                    log('Error while setting write permission on \"' + dst + '\": ' + str(e))
+                else:
+                    raise
 
-        if not file_exists(src + '.debug', follow_symlinks=True):
+        if dst_ntfs or not file_exists(src + '.debug', follow_symlinks=True):
             link_debug = False
 
         if file_exists(dst + '.debug', follow_symlinks=False):
-            os.remove(dst + '.debug')
-        elif link_debug and track_file:
+            try:
+                os.remove(dst + '.debug')
+            except OSError:
+                pass
+        elif link_debug and track_file and prefix is not None:
             track_file.write(os.path.relpath(dst + '.debug', prefix) + '\n')
 
         if link_debug:
-            os.symlink(src + '.debug', dst + '.debug')
+            try:
+                os.symlink(src + '.debug', dst + '.debug')
+            except OSError as e:
+                log('Error while linking debug info for \"' + dst + '\": ' + str(e))
 
     except FileNotFoundError as e:
         if optional:
@@ -393,14 +844,21 @@ def dir_sync(dst, src):
     if not os.path.exists(dst):
         os.makedirs(dst)
 
+    dst_ntfs = is_ntfs_path(dst)
     comp = filecmp.dircmp(src, dst)
     for f in comp.left_only + comp.diff_files:
         s = os.path.join(src, f)
         d = os.path.join(dst, f)
         if os.path.isdir(s):
-            shutil.copytree(s, d)
+            if dst_ntfs:
+                _copy_tree_no_xattr(s, d)
+            else:
+                shutil.copytree(s, d)
         else:
-            shutil.copy2(s, d, follow_symlinks=False)
+            if dst_ntfs:
+                try_copy(s, d, copy_metadata=True, follow_symlinks=True)
+            else:
+                shutil.copy2(s, d, follow_symlinks=False)
 
     for f in comp.right_only:
         d = os.path.join(dst, f)
@@ -441,16 +899,21 @@ def copyfile_reflink(srcname, dstname):
     global copyfile
     with open(srcname, 'rb', buffering=0) as src:
         bytes_to_copy = os.fstat(src.fileno()).st_size
-        try:
-            with open(dstname, 'wb', buffering=0) as dst:
+        with open(dstname, 'wb', buffering=0) as dst:
+            try:
                 while bytes_to_copy > 0:
-                    bytes_to_copy -= copy_file_range(src.fileno(), dst.fileno(), bytes_to_copy)
-        except OSError as e:
-            if e.errno not in (errno.EXDEV, errno.ENOSYS, errno.EINVAL, errno.EOPNOTSUPP):
-                raise e
-            if e.errno == errno.ENOSYS or e.errno == errno.EOPNOTSUPP:
-                copyfile = shutil.copyfile
-            shutil.copyfile(srcname, dstname)
+                    copied = copy_file_range(src.fileno(), dst.fileno(), bytes_to_copy)
+                    if copied <= 0:
+                        shutil.copyfileobj(src, dst)
+                        return
+                    bytes_to_copy -= copied
+            except OSError as e:
+                if e.errno in (errno.ENOSYS, errno.EOPNOTSUPP):
+                    copyfile = shutil.copyfile
+                src.seek(0)
+                dst.seek(0)
+                dst.truncate(0)
+                shutil.copyfileobj(src, dst)
 
 if hasattr(os, 'copy_file_range'):
     copyfile = copyfile_reflink
@@ -465,9 +928,16 @@ def try_copyfile(src, dst):
     try:
         if os.path.isdir(dst):
             dst = dst + "/" + os.path.basename(src)
+        if is_ntfs_path(dst):
+            _remove_case_colliding_entry(dst)
         if file_exists(dst, follow_symlinks=False):
             os.remove(dst)
         copyfile(src, dst)
+        try:
+            new_mode = os.lstat(dst).st_mode | stat.S_IWUSR | stat.S_IWGRP
+            os.chmod(dst, new_mode)
+        except OSError:
+            pass
     except PermissionError as e:
         if e.errno == errno.EPERM:
             #be forgiving about permissions errors; if it's a real problem, things will explode later anyway
@@ -514,30 +984,23 @@ def try_get_steam_dir():
     return g_session.env["STEAM_COMPAT_CLIENT_INSTALL_PATH"]
 
 def setup_dir_drive(compat_option, drive_name, dest_dir):
-        drive_path = g_compatdata.prefix_dir + "dosdevices/" + drive_name
-        if compat_option in g_session.compat_config:
-            if not dest_dir:
-                if file_exists(drive_path, follow_symlinks=False):
-                    os.remove(drive_path)
-            else:
-                # The entry may be a regular file instead of a symlink (prefix restored
-                # from a backup, NTFS/exFAT): replace it, and don't abort startup if the
-                # filesystem can't hold the symlink.
-                if not (os.path.islink(drive_path) and os.readlink(drive_path) == dest_dir):
-                    try:
-                        if file_exists(drive_path, follow_symlinks=False):
-                            os.remove(drive_path)
-                        os.symlink(dest_dir, drive_path)
-                    except OSError as e:
-                        log("Unable to set up drive " + drive_name + " -> " + dest_dir + ": " + str(e))
-        elif file_exists(drive_path, follow_symlinks=False):
-            os.remove(drive_path)
+    dosdevices_dir = os.path.join(g_compatdata.prefix_dir, "dosdevices")
+    if compat_option in g_session.compat_config:
+        if not dest_dir:
+            remove_dosdevice(dosdevices_dir, drive_name)
+        else:
+            try:
+                set_dosdevice(dosdevices_dir, drive_name, dest_dir)
+            except OSError as e:
+                log("Unable to set up drive " + drive_name + " -> " + dest_dir + ": " + str(e))
+    else:
+        remove_dosdevice(dosdevices_dir, drive_name)
 
 def setup_game_dir_drive():
-        setup_dir_drive("gamedrive", "s:", try_get_game_library_dir())
+    setup_dir_drive("gamedrive", "s:", try_get_game_library_dir())
 
 def setup_steam_dir_drive():
-        setup_dir_drive("steamdrive", "t:", try_get_steam_dir())
+    setup_dir_drive("steamdrive", "t:", try_get_steam_dir())
 
 
 def unix_to_nt_file_name(path):
@@ -679,18 +1142,23 @@ EXT2_IOC_SETFLAGS = 0x40086602
 EXT4_CASEFOLD_FL = 0x40000000
 
 def set_dir_casefold_bit(dir_path):
-    dr = os.open(dir_path, 0o644)
-    if dr < 0:
+    if is_ntfs_path(dir_path):
         return
     try:
-        dat = array.array('I', [0])
+        dr = os.open(dir_path, os.O_RDONLY | os.O_DIRECTORY)
+    except OSError:
+        return
+    try:
+        dat = array.array('L', [0])
         if fcntl.ioctl(dr, EXT2_IOC_GETFLAGS, dat, True) >= 0:
-            dat[0] = dat[0] | EXT4_CASEFOLD_FL
-            fcntl.ioctl(dr, EXT2_IOC_SETFLAGS, dat, False)
+            if not (dat[0] & EXT4_CASEFOLD_FL):
+                dat[0] = dat[0] | EXT4_CASEFOLD_FL
+                fcntl.ioctl(dr, EXT2_IOC_SETFLAGS, dat, False)
     except (OSError, IOError):
         #no problem
         pass
-    os.close(dr)
+    finally:
+        os.close(dr)
 
 def get_replace_reg_value(file, key, name, new_value=None):
     if not file_exists(file, follow_symlinks=True):
@@ -831,6 +1299,7 @@ class Proton:
                 local_env["WINEDEBUG"] = "-all"
                 g_session.run_proc([self.wine_bin, "wineboot"], local_env)
                 g_session.run_proc([self.wineserver_bin, "-w"], local_env)
+                strip_invalid_dosdevices(os.path.join(self.default_pfx_dir, "dosdevices"))
 
 class CompatData:
     def __init__(self, compatdata):
@@ -1069,14 +1538,25 @@ class CompatData:
                 # wine builtin dll
                 # make the destination an absolute symlink
                 contents = os.path.normpath(os.path.join(os.path.dirname(src), contents))
-            if dll_copy:
-                try_copyfile(src, dst)
-            else:
-                os.symlink(contents, dst)
+            use_copy = dll_copy or is_ntfs_path(dst)
+            if not use_copy:
+                try:
+                    os.symlink(contents, dst)
+                    return
+                except OSError:
+                    use_copy = True
+            if use_copy:
+                if os.path.isdir(src):
+                    _copy_tree_no_xattr(src, dst)
+                elif file_exists(src, follow_symlinks=True):
+                    try_copy(src, dst, add_write_perm=True)
+                else:
+                    log("Skipping broken symlink while copying prefix: " + src)
         else:
             try_copyfile(src, dst)
 
     def copy_pfx(self):
+        ntfs_pfx = is_ntfs_path(self.prefix_dir)
         with open(self.tracked_files_file, "w") as tracked_files:
             for src_dir, dirs, files in os.walk(g_proton.default_pfx_dir):
                 rel_dir = src_dir.replace(g_proton.default_pfx_dir, "", 1).lstrip('/')
@@ -1086,14 +1566,37 @@ class CompatData:
                 if not file_exists(dst_dir, follow_symlinks=True):
                     makedirs(dst_dir)
                     tracked_files.write(rel_dir + "\n")
-                for dir_ in dirs:
+                in_dosdevices = (rel_dir == "dosdevices/" or rel_dir.startswith("dosdevices/"))
+                for dir_ in list(dirs):
                     src_file = os.path.join(src_dir, dir_)
                     dst_file = os.path.join(dst_dir, dir_)
+                    if ntfs_pfx and in_dosdevices and os.path.islink(src_file):
+                        try:
+                            target = os.readlink(src_file)
+                            if target:
+                                set_dosdevice(dst_dir, dir_, target, use_ntfs=True)
+                        except OSError:
+                            pass
+                        dirs.remove(dir_)
+                        continue
+                    if ntfs_pfx and not is_valid_ntfs_name(dir_):
+                        dirs.remove(dir_)
+                        continue
                     if os.path.islink(src_file) and not file_exists(dst_file, follow_symlinks=True):
                         self.pfx_copy(src_file, dst_file)
                 for file_ in files:
                     src_file = os.path.join(src_dir, file_)
                     dst_file = os.path.join(dst_dir, file_)
+                    if ntfs_pfx and in_dosdevices and os.path.islink(src_file):
+                        try:
+                            target = os.readlink(src_file)
+                            if target:
+                                set_dosdevice(dst_dir, file_, target, use_ntfs=True)
+                        except OSError:
+                            pass
+                        continue
+                    if ntfs_pfx and not is_valid_ntfs_name(file_):
+                        continue
                     if not file_exists(dst_file, follow_symlinks=True):
                         self.pfx_copy(src_file, dst_file)
                         tracked_files.write(rel_dir + file_ + "\n")
@@ -1184,12 +1687,33 @@ class CompatData:
             log("Replaced " + str(replaced) + " builtin library links into another Proton install")
 
     def create_symlink(self, lname, fname):
+        def _copy_target():
+            if os.path.isdir(fname):
+                _copy_tree_no_xattr(fname, lname)
+            elif file_exists(fname, follow_symlinks=True):
+                try_copy(fname, lname, add_write_perm=True)
+
+        if is_ntfs_path(lname):
+            if file_exists(lname, follow_symlinks=False):
+                if os.path.islink(lname):
+                    os.remove(lname)
+                    _copy_target()
+            else:
+                _copy_target()
+            return
+
         if file_exists(lname, follow_symlinks=False):
             if os.path.islink(lname):
                 os.remove(lname)
-                os.symlink(fname, lname)
+                try:
+                    os.symlink(fname, lname)
+                except OSError:
+                    _copy_target()
         else:
-            os.symlink(fname, lname)
+            try:
+                os.symlink(fname, lname)
+            except OSError:
+                _copy_target()
 
     def create_fonts_symlinks(self):
         ALTERNATIVES = {
@@ -1305,6 +1829,7 @@ class CompatData:
     def migrate_user_paths(self):
         #move winxp-style paths to vista+ paths. we can't do this in
         #upgrade_pfx because Steam may drop cloud files here at any time.
+        ntfs_pfx = is_ntfs_path(self.prefix_dir)
         for (old, new, link) in \
                 [
                     ("drive_c/users/steamuser/Local Settings/Application Data",
@@ -1325,15 +1850,41 @@ class CompatData:
 
             old = self.prefix_dir + old
 
+            if ntfs_pfx:
+                # On NTFS, do not replace user directories with POSIX symlinks.
+                makedirs(new)
+                if file_exists(old, follow_symlinks=False) and os.path.islink(old):
+                    try:
+                        os.remove(old)
+                    except OSError:
+                        pass
+                continue
+
             if file_exists(old, follow_symlinks=False) and not os.path.islink(old):
                 merge_user_dir(src=old, dst=new)
-                os.rename(old, old + " BACKUP")
+                backup = old + " BACKUP"
+                if file_exists(backup, follow_symlinks=False):
+                    suffix = 1
+                    while file_exists(f"{backup}.{suffix}", follow_symlinks=False):
+                        suffix += 1
+                    backup = f"{backup}.{suffix}"
+                try:
+                    os.rename(old, backup)
+                except OSError as e:
+                    log("Unable to back up legacy user path " + old + ": " + str(e))
+                    continue
             if not file_exists(old, follow_symlinks=False):
                 makedirs(os.path.dirname(old))
-                os.symlink(src=link, dst=old)
+                try:
+                    os.symlink(src=link, dst=old)
+                except OSError as e:
+                    log("Unable to create user path symlink " + old + ": " + str(e))
             elif os.path.islink(old) and not (os.readlink(old) == link):
                 os.remove(old)
-                os.symlink(src=link, dst=old)
+                try:
+                    os.symlink(src=link, dst=old)
+                except OSError as e:
+                    log("Unable to update user path symlink " + old + ": " + str(e))
 
     def setup_prefix(self):
         with self.prefix_lock:
@@ -1362,13 +1913,15 @@ class CompatData:
 
             self.migrate_user_paths()
 
-            if not file_exists(self.prefix_dir + "/dosdevices/c:", follow_symlinks=False):
-                os.makedirs(f"{self.prefix_dir}/dosdevices", exist_ok=True)
-                os.symlink("../drive_c", self.prefix_dir + "/dosdevices/c:")
-
-            if not file_exists(self.prefix_dir + "/dosdevices/z:", follow_symlinks=False):
-                os.makedirs(f"{self.prefix_dir}/dosdevices", exist_ok=True)
-                os.symlink("/", self.prefix_dir + "/dosdevices/z:")
+            dosdevices_dir = os.path.join(self.prefix_dir, "dosdevices")
+            os.makedirs(dosdevices_dir, exist_ok=True)
+            ntfs_pfx = is_ntfs_path(self.prefix_dir)
+            if ntfs_pfx:
+                cleanup_invalid_dosdevices(dosdevices_dir)
+            if not dosdevice_exists(dosdevices_dir, "c:", use_ntfs=ntfs_pfx):
+                set_dosdevice(dosdevices_dir, "c:", "../drive_c", use_ntfs=ntfs_pfx)
+            if not dosdevice_exists(dosdevices_dir, "z:", use_ntfs=ntfs_pfx):
+                set_dosdevice(dosdevices_dir, "z:", "/", use_ntfs=ntfs_pfx)
 
             # collect configuration info
             steam_linux_path = os.environ["STEAM_COMPAT_CLIENT_INSTALL_PATH"]
@@ -1699,9 +2252,29 @@ class CompatData:
                                  track_file=tracked_files,
                                  link_debug=True)
 
-                remove_file_and_empty_parent_dirs(os.path.join(self.prefix_dir,
-                                                               "drive_c/windows/system32/DriverStore/FileRepository/igd_faux.inf_1/igdext64.dll"))
-                intc_store = "drive_c/windows/system32/driverstore/filerepository/igd_faux.inf_1"
+                system32_dir = os.path.join(self.prefix_dir, "drive_c/windows/system32")
+                if ntfs_pfx:
+                    # On NTFS, reuse any existing DriverStore/FileRepository casing
+                    # rather than deleting or creating case-colliding sibling dirs.
+                    ds_name = _find_case_insensitive_entry(system32_dir, "driverstore") or "driverstore"
+                    ds_dir = os.path.join(system32_dir, ds_name)
+                    fr_name = _find_case_insensitive_entry(ds_dir, "filerepository") or "filerepository"
+                    fr_dir = os.path.join(ds_dir, fr_name)
+                    inf_name = _find_case_insensitive_entry(fr_dir, "igd_faux.inf_1") or "igd_faux.inf_1"
+                    intc_store = os.path.join("drive_c/windows/system32", ds_name, fr_name, inf_name)
+                else:
+                    old_intc = os.path.join(self.prefix_dir,
+                                            "drive_c/windows/system32/DriverStore/FileRepository/igd_faux.inf_1/igdext64.dll")
+                    intc_store = "drive_c/windows/system32/driverstore/filerepository/igd_faux.inf_1"
+                    new_intc = os.path.join(self.prefix_dir, intc_store, "igdext64.dll")
+                    same_target = False
+                    if file_exists(old_intc, follow_symlinks=False) and file_exists(new_intc, follow_symlinks=False):
+                        try:
+                            same_target = os.path.samefile(old_intc, new_intc)
+                        except OSError:
+                            same_target = False
+                    if not same_target:
+                        remove_file_and_empty_parent_dirs(old_intc)
                 makedirs(os.path.join(self.prefix_dir, intc_store))
                 try_copy(g_proton.arch_pe_dir("wine/igdext", False) + "igdext64.dll",
                          intc_store,
@@ -2192,6 +2765,9 @@ class Session:
             self.env["WINE_DISABLE_GAMESCOPE_MAX_SIZE_HACK"] = "1"
 
     def init_wine(self):
+        if "PROTON_NTFS_COMPAT" in self.env and nonzero(self.env["PROTON_NTFS_COMPAT"]):
+            self.env.setdefault("WINE_NTFS_COMPAT", self.env["PROTON_NTFS_COMPAT"])
+
         if "HOST_LC_ALL" in self.env and len(self.env["HOST_LC_ALL"]) > 0:
             #steam sets LC_ALL=C to help some games, but Wine requires the real value
             #in order to do path conversion between win32 and host. steam sets
@@ -2430,6 +3006,10 @@ class Session:
                 log("THERE IS AN ERROR IN YOUR user_settings.py FILE:")
                 log("%s" % sys.exc_info()[1])
                 log("************************************************")
+
+        if "PROTON_NTFS_COMPAT" in self.env and nonzero(self.env["PROTON_NTFS_COMPAT"]):
+            os.environ.setdefault("PROTON_NTFS_COMPAT", self.env["PROTON_NTFS_COMPAT"])
+            self.env.setdefault("WINE_NTFS_COMPAT", self.env["PROTON_NTFS_COMPAT"])
 
         if "PROTON_LOG" in self.env and nonzero(self.env["PROTON_LOG"]):
             self.env.setdefault("WINEDEBUG", "+timestamp,+pid,+tid,+seh,+unwind,+threadname,+debugstr,+loaddll,+mscoree")
