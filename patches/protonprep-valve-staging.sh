@@ -633,7 +633,7 @@ apply_all_in_dir() {
     apply_patch "../patches/wine-hotfixes/pending/winebus-repeat-late-bluetooth-sony-reports.patch"
 
     echo "WINE: -HOTFIX- ntdll: skip needless wake in RtlReleaseSRWLockShared (ValveSoftware/wine#367)"
-    apply_patch "../patches/wine-hotfixes/pending/ntdll-srwlock-skip-needless-shared-release-wake.patch"
+    # ntdll-srwlock-skip-needless-shared-release-wake.patch is already in kombucha-proton
 
     # https://bugs.winehq.org/show_bug.cgi?id=60589
     # https://gitlab.winehq.org/wine/wine/-/merge_requests/12472

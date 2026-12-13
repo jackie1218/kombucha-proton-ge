@@ -28,7 +28,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
 --- a/dlls/ntdll/unix/file.c
 +++ b/dlls/ntdll/unix/file.c
-@@ -1672,6 +1672,25 @@
+@@ -1956,6 +1956,25 @@
  
  
  /* get the stat info and file attributes for a file (by file descriptor) */
@@ -54,7 +54,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  static int fd_get_file_info( HANDLE handle, int fd, unsigned int options,
                               struct stat *st, ULONG *attr, ULONG *reparse_tag )
  {
-@@ -1683,6 +1702,8 @@
+@@ -1968,6 +1987,8 @@
      ret = fstat( fd, st );
      if (ret == -1) return ret;
      *attr |= get_file_attributes( st );
@@ -63,7 +63,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
      if (reparse_tag) *reparse_tag = 0;
      /* consider mount points to be reparse points (IO_REPARSE_TAG_MOUNT_POINT) */
      if (options & FILE_OPEN_REPARSE_POINT)
-@@ -1746,7 +1767,7 @@
+@@ -2056,7 +2077,7 @@
  
      if (server_get_unix_name( handle, &unix_name ))
          return FALSE;
@@ -72,15 +72,16 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
      free(unix_name);
      return ret;
  }
-@@ -1800,6 +1821,7 @@
-     char *parent_path;
+@@ -2132,14 +2153,16 @@
      char attr_data[65];
      int attr_len, ret;
+     BOOL is_dot_entry = (path[0] == '.' && (!path[1] || (path[1] == '.' && !path[2])));
 +    BOOL is_link = FALSE;
  
      *attr = 0;
+     if (has_xattrs) *has_xattrs = FALSE;
      ret = lstat( path, st );
-@@ -1807,6 +1829,7 @@
+     if (ret == -1) return ret;
      if (reparse_tag) *reparse_tag = 0;
      if (S_ISLNK( st->st_mode ))
      {
@@ -88,8 +89,8 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
          ret = stat( path, st );
          if (ret == -1) return ret;
          /* is a symbolic link and a directory, consider these "reparse points" */
-@@ -1842,6 +1865,13 @@
-         free( parent_path );
+@@ -2189,6 +2212,13 @@
+         }
      }
      *attr |= get_file_attributes( st );
 +    if (is_link && (*attr & FILE_ATTRIBUTE_READONLY) && S_ISREG( st->st_mode ))
@@ -100,5 +101,5 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 +        free( real_path );
 +    }
  
-     attr_len = xattr_get( path, XATTR_REPARSE, buffer, sizeof(buffer) );
-     if (attr_len >= 0 && attr_len >= sizeof(ULONG))
+     if (wine_is_ntfs_dev( st->st_dev ) || !xattr_has_any_path( path ))
+     {

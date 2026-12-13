@@ -78,15 +78,15 @@ diff --git a/dlls/ntdll/ntdll_misc.h b/dlls/ntdll/ntdll_misc.h
 diff --git a/dlls/ntdll/sync.c b/dlls/ntdll/sync.c
 --- a/dlls/ntdll/sync.c
 +++ b/dlls/ntdll/sync.c
-@@ -543,6 +543,7 @@
+@@ -577,6 +577,7 @@
          } while (InterlockedCompareExchange( u.l, new.l, old.l ) != old.l);
  
          if (!wait) return;
 +        terminate_process_on_shutdown();
-         RtlWaitOnAddress( &u.s->owners, &new.s.owners, sizeof(short), NULL );
+         RtlWaitOnAddress( &u.s->owners, &new.s.owners, sizeof(unsigned short), NULL );
      }
  }
-@@ -582,6 +583,7 @@
+@@ -617,6 +618,7 @@
          } while (InterlockedCompareExchange( u.l, new.l, old.l ) != old.l);
  
          if (!wait) return;
