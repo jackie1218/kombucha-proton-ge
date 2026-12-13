@@ -820,6 +820,34 @@ static void setup_steam_files(void)
 
     pos += strappend( &buf, &buf_size, pos, "}\n" );
     write_file( L"C:\\Program Files (x86)\\Steam\\steamapps\\libraryfolders.vdf", buf, pos );
+
+    if (steam_install_path && *steam_install_path)
+    {
+        static const char suffix[] = "/config/loginusers.vdf";
+        size_t len = strlen( steam_install_path );
+        char *unix_path;
+
+        while (len > 1 && steam_install_path[len - 1] == '/') --len;
+        if ((unix_path = malloc( len + sizeof(suffix) )))
+        {
+            WCHAR *dos_path;
+
+            memcpy( unix_path, steam_install_path, len );
+            memcpy( unix_path + len, suffix, sizeof(suffix) );
+            if ((dos_path = wine_get_dos_file_name( unix_path )))
+            {
+                if (!CopyFileW( dos_path, L"C:\\Program Files (x86)\\Steam\\config\\loginusers.vdf", FALSE ))
+                {
+                    DWORD err = GetLastError();
+                    if (err != ERROR_FILE_NOT_FOUND && err != ERROR_PATH_NOT_FOUND)
+                        WINE_WARN( "Failed to copy %s to config\\loginusers.vdf, err %lu.\n",
+                                   wine_dbgstr_w(dos_path), err );
+                }
+                HeapFree( GetProcessHeap(), 0, dos_path );
+            }
+            free( unix_path );
+        }
+    }
 }
 
 #ifndef DIRECTORY_QUERY

@@ -2368,6 +2368,17 @@ class CompatData:
             dir_sync(dst + "/librarycache/" + sgi, steam_linux_path + '/appcache/librarycache/' + sgi)
         except: pass
 
+    def sync_steam_config(self):
+        steam_linux_path = os.environ.get("STEAM_COMPAT_CLIENT_INSTALL_PATH", "")
+        if not steam_linux_path or not os.path.isdir(self.prefix_dir):
+            return
+        src = os.path.join(steam_linux_path, "config", "loginusers.vdf")
+        if not os.path.isfile(src):
+            return
+        dst_dir = os.path.join(self.prefix_dir + self.steam_in_pfx_dir, "config")
+        makedirs(dst_dir)
+        try_copy(src, os.path.join(dst_dir, "loginusers.vdf"), copy_metadata=True)
+
 def comma_escaped(s):
     escaped = False
     idx = -1
@@ -3656,6 +3667,7 @@ class Session:
         if update_prefix_files:
             g_compatdata.setup_prefix()
         g_compatdata.sync_appcache()
+        g_compatdata.sync_steam_config()
 
         if "fsr4hud" in self.compat_config:
             self.env["FSR_WATERMARK"] = "1"
