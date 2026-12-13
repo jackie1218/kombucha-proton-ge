@@ -262,14 +262,14 @@ after the pending arrival is delivered or cancelled.
  SOURCES = \
 --- a/dlls/sechost/sechost.spec
 +++ b/dlls/sechost/sechost.spec
-@@ -117,6 +117,7 @@
- @ stub I_ScSendTSMessage
+@@ -138,6 +138,7 @@
+ @ stdcall I_ScSetServiceBitsW(ptr long long long wstr)
  @ stdcall I_ScUnregisterDeviceNotification(ptr)
- @ stub I_ScValidatePnPService
+ @ stdcall I_ScValidatePnPService(wstr wstr long ptr)
 +@ stdcall __wine_sechost_signal_sony_audio_endpoint_ready(ptr)
- @ stub LocalGetConditionForString
- @ stub LocalGetReferencedTokenTypesForCondition
- @ stub LocalGetStringForCondition
+ @ stdcall IsArrayType(long)
+ @ stdcall IsValueSizeFixed(long)
+ @ stdcall LocalGetConditionForString(ptr ptr ptr ptr ptr ptr ptr ptr ptr)
 --- a/dlls/sechost/service.c
 +++ b/dlls/sechost/service.c
 @@ -27,7 +27,9 @@

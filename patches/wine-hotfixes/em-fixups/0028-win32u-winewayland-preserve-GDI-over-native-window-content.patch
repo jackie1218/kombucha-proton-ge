@@ -246,7 +246,7 @@ index 1fbe279..e6da80a 100644
 @@ -373,8 +374,19 @@ void client_surface_present( struct client_surface *surface )
          if (surface->offscreen) hdc = NtUserGetDCEx( hwnd, 0, DCX_CACHE | DCX_USESTYLE );
          surface->funcs->present( surface, hdc );
-         if (hdc) NtUserReleaseDC( hwnd, hdc );
+         if (hdc) NtUserReleaseDC( hdc );
 +        if (!surface->offscreen && ReadAcquire( &surface->presentation_owner ) &&
 +            !user_driver->dc_funcs.pPutImage)
 +            window_surface = window_surface_get( hwnd );

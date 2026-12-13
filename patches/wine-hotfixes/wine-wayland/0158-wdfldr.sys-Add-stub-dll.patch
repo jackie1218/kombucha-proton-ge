@@ -17,14 +17,13 @@ diff --git a/configure.ac b/configure.ac
 index 76657b72087..1da63b121a2 100644
 --- a/configure.ac
 +++ b/configure.ac
-@@ -3355,6 +3355,7 @@ WINE_CONFIG_MAKEFILE(dlls/wbemdisp)
- WINE_CONFIG_MAKEFILE(dlls/wbemdisp/tests)
- WINE_CONFIG_MAKEFILE(dlls/wbemprox)
- WINE_CONFIG_MAKEFILE(dlls/wbemprox/tests)
+@@ -3474,5 +3474,6 @@ WINE_CONFIG_MAKEFILE(dlls/wbemprox/tests)
+ WINE_CONFIG_MAKEFILE(dlls/wcmapi)
+ WINE_CONFIG_MAKEFILE(dlls/wdi)
 +WINE_CONFIG_MAKEFILE(dlls/wdfldr.sys)
  WINE_CONFIG_MAKEFILE(dlls/wdscore)
+ WINE_CONFIG_MAKEFILE(dlls/webauthn)
  WINE_CONFIG_MAKEFILE(dlls/webservices)
- WINE_CONFIG_MAKEFILE(dlls/webservices/tests)
 diff --git a/dlls/wdfldr.sys/Makefile.in b/dlls/wdfldr.sys/Makefile.in
 new file mode 100644
 index 00000000000..58a4294fc40

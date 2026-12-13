@@ -214,7 +214,8 @@ apply_all_in_dir() {
     -W windows_storagefile \
     -W winedbg-Process_Arguments \
     -W winemac.drv-no-flicker-patch \
-    -W ws2_32-af_unix
+    -W ws2_32-af_unix \
+    -W inseng-Implementation
 
     # Manual sets use GE-rebased copies where their context overlaps our earlier patches.
     # A detailed list of why the above patches are disabled is listed below:
@@ -423,7 +424,7 @@ apply_all_in_dir() {
     apply_patch "../patches/wine-hotfixes/pending/d2d1-isolate-target-clip-stacks.patch"
 
     echo "WINE: -HOTFIX- Add GetFileVersionInfoByHandle version export stub"
-    apply_patch "../patches/wine-hotfixes/pending/version-GetFileVersionInfoByHandle-stub.patch"
+    # version-GetFileVersionInfoByHandle-stub.patch is already implemented in kombucha-proton
 
     echo "WINE: -HOTFIX- Read version info from the native file when a builtin is mapped in its place (Atomfall AGS/HDR)"
     apply_patch "../patches/wine-hotfixes/pending/kernelbase-version-info-read-native-file-for-builtin.patch"
@@ -533,7 +534,7 @@ apply_all_in_dir() {
 
     # Import upstream icuu forwarders patches to fix broken GoW2Hollow_Setup.exe for Gears of War 2 Hollow
     echo "WINE: -PENDING-  Import upstream icuu forwarders patches to fix broken GoW2Hollow_Setup.exe for Gears of War 2 Hollow"
-    apply_patch "../patches/wine-hotfixes/pending/icuuc-icuin-forwarder-dlls.patch"
+    # icuuc-icuin-forwarder-dlls.patch is already in kombucha-proton
 
 
     # Separate OpenXR steam reliance
@@ -612,7 +613,11 @@ apply_all_in_dir() {
     # Includes default VitaPad-to-DS4 translation (issue #691).
     echo "WINE: -HOTFIX- Add proton DS5 patches"
     for patch in ../patches/proton-ds5-haptic/*.patch; do
-        apply_patch "$patch"
+        case "$patch" in
+            # SetupDiGetDeviceInterfaceAlias is already implemented in kombucha-proton
+            */0102-setupapi-fail-SetupDiGetDeviceInterfaceAlias-instead-of-aborting.patch) ;;
+            *) apply_patch "$patch" ;;
+        esac
     done
 
     echo "WINE: expose mapped Switch Pro controllers as Xbox when Steam Input is disabled"
@@ -826,7 +831,7 @@ apply_all_in_dir() {
 
     # Microsoft's GameInput redistributable (Gears of War: E-Day): HID controller identity, axes and haptic info
     echo "WINE: -GAMEINPUT- HID, cfgmgr32 and kernelbase fixes for the GameInput redistributable"
-    apply_patch "../patches/wine-hotfixes/pending/kernelbase-implement-checktokenmembershipex.patch"
+    # kernelbase-implement-checktokenmembershipex.patch is already implemented in kombucha-proton
     # opt-in with WINE_GAMEINPUT_HIDE_WINE=1; not enabled by default, GameInput then no longer sees Xbox controllers (no XUSB/GIP in Wine)
     apply_patch "../patches/wine-hotfixes/pending/kernelbase-optionally-hide-wine-exports-from-the-gameinput-redistributable.patch"
     apply_patch "../patches/wine-hotfixes/pending/hidclass-set-the-hid-device-interface-properties.patch"

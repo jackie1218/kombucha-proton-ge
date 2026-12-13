@@ -100,7 +100,8 @@ diff --git a/dlls/kernel32/tests/power.c b/dlls/kernel32/tests/power.c
 index 900362a4a45..724aacbca10 100644
 --- a/dlls/kernel32/tests/power.c
 +++ b/dlls/kernel32/tests/power.c
-@@ -77,7 +77,52 @@ void test_GetSystemPowerStatus(void)
+@@ -135,9 +135,54 @@ static void test_new_kernel32_apis(void)
+         if (atom) GlobalDeleteAtom(atom);
      }
  }
  
@@ -151,5 +152,6 @@ index 900362a4a45..724aacbca10 100644
  START_TEST(power)
  {
      test_GetSystemPowerStatus();
+     test_new_kernel32_apis();
 +    test_concurrent_power_status();
  }

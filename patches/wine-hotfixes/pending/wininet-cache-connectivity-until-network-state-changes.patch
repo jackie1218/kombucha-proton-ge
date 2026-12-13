@@ -23,7 +23,7 @@ diff --git a/dlls/wininet/Makefile.in b/dlls/wininet/Makefile.in
 index 57db3794e369..6f544234e186 100644
 --- a/dlls/wininet/Makefile.in
 +++ b/dlls/wininet/Makefile.in
-@@ -1,11 +1,12 @@
+@@ -1,12 +1,13 @@
  EXTRADEFS = -D_WININET_INTERNAL_
  MODULE    = wininet.dll
  IMPORTLIB = wininet
@@ -34,6 +34,7 @@ index 57db3794e369..6f544234e186 100644
 +DELAYIMPORTS = secur32 crypt32 cryptui dhcpcsvc iphlpapi nsi
  
  SOURCES = \
+ 	appcache.c \
 +	connectivity.c \
  	cookie.c \
  	dialogs.c \

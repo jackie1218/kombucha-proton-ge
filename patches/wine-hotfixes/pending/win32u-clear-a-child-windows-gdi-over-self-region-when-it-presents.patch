@@ -134,7 +134,7 @@ diff --git a/dlls/win32u/window.c b/dlls/win32u/window.c
      if ((hwnd = surface->hwnd))
 @@ -382,8 +382,9 @@
          surface->funcs->present( surface, hdc );
-         if (hdc) NtUserReleaseDC( hwnd, hdc );
+         if (hdc) NtUserReleaseDC( hdc );
          if (!surface->offscreen && ReadAcquire( &surface->presentation_owner ) &&
 -            !user_driver->dc_funcs.pPutImage)
 -            window_surface = window_surface_get( hwnd );

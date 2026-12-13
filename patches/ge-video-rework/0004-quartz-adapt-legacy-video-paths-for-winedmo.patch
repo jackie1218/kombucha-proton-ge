@@ -338,7 +338,7 @@ diff --git a/dlls/msmpeg2vdec/msmpeg2vdec.c b/dlls/msmpeg2vdec/msmpeg2vdec.c
 index 2bb07296dbf6557c85f58fe8bc0dc6f86b725d28..814aeed419c6160ebc7d4e7ec957c3c0d198ed6a 100644
 --- a/dlls/msmpeg2vdec/msmpeg2vdec.c
 +++ b/dlls/msmpeg2vdec/msmpeg2vdec.c
-@@ -18,18 +18,25 @@
+@@ -18,12 +18,18 @@
  
  #include "video_decoder.h"
  
@@ -355,7 +355,9 @@ index 2bb07296dbf6557c85f58fe8bc0dc6f86b725d28..814aeed419c6160ebc7d4e7ec957c3c0
 +        {0x9c, 0xbc, 0x9a, 0xf5, 0xcd, 0xe2, 0x8f, 0xb9}};
 +
  /***********************************************************************
-  *              DllGetClassObject (msmpeg2vdec.@)
+  *              GetH264DecoderFunctionTable (msmpeg2vdec.@)
+  */
+@@ -63,7 +69,8 @@ HRESULT CDECL CVIDEOfilter_LoadSurface(void *this, int index, BYTE *surface, ULO
   */
  HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID riid, void **out)
  {

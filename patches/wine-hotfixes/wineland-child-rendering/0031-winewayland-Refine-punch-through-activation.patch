@@ -258,7 +258,7 @@ index 454f3130fa08c739c9f2ec585ff58f480a5720da..e9754ace65b840d656461f02f8826093
          NtGdiStretchBlt( hdc, dst.left, dst.top, dst.right - dst.left, dst.bottom - dst.top,
                           hdc, src.left, src.top, src.right - src.left, src.bottom - src.top, SRCCOPY, 0 );
 +        set_copy_bits_depth( copy_bits_depth );
-         NtUserReleaseDC( hwnd, hdc );
+         NtUserReleaseDC( hdc );
      }
  }
 @@ -2286,6 +2421,7 @@ void move_window_bits_surface( HWND hwnd, const RECT *window_rect, struct window
@@ -280,7 +280,7 @@ index 454f3130fa08c739c9f2ec585ff58f480a5720da..e9754ace65b840d656461f02f8826093
                                      bits, info, DIB_RGB_COLORS, 0, 0, FALSE, NULL );
 +    set_copy_bits_depth( copy_bits_depth );
      window_surface_unlock( old_surface );
-     NtUserReleaseDC( hwnd, hdc );
+     NtUserReleaseDC( hdc );
  }
 diff --git a/dlls/win32u/dibdrv/dc.c b/dlls/win32u/dibdrv/dc.c
 index 8682859fc5f10a23e5bfde686b3e02adf566b441..8f6bedc97a966ca3b4bac1451fbe28dabff1e349 100644
