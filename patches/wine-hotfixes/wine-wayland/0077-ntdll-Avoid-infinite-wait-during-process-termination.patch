@@ -13,10 +13,12 @@ diff --git a/dlls/ntdll/threadpool.c b/dlls/ntdll/threadpool.c
 index 4f707bdd782..64a25694467 100644
 --- a/dlls/ntdll/threadpool.c
 +++ b/dlls/ntdll/threadpool.c
-@@ -2083,7 +2083,7 @@ static void tp_object_wait( struct threadpool_object *object, BOOL group_wait )
+@@ -2237,9 +2237,9 @@ static void tp_object_wait( struct threadpool_object *object, BOOL group_wait )
      struct threadpool *pool = object->pool;
  
      RtlEnterCriticalSection( &pool->cs );
+     if (group_wait) object->num_group_waiters++;
+     else object->num_finish_waiters++;
 -    while (!object_is_finished( object, group_wait ))
 +    while (!RtlDllShutdownInProgress() && !object_is_finished( object, group_wait ))
      {

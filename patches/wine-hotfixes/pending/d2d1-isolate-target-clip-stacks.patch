@@ -125,14 +125,14 @@ diff --git a/dlls/d2d1/device.c b/dlls/d2d1/device.c
  }
  
  static void d2d_layer_state_release(struct d2d_layer_state *state)
-@@ -160,6 +197,7 @@
+@@ -251,6 +288,7 @@
      ID3D11DeviceContext1 *context;
      ID3D11Buffer *vs_cb = render_target->vs_cb, *ps_cb = render_target->ps_cb;
      D3D11_RECT scissor_rect;
 +    const struct d2d_clip_entry *clip;
-     unsigned int offset;
      D3D11_VIEWPORT vp;
-     struct d2d_bitmap *target = d2d_device_context_get_draw_bitmap(render_target);
+ 
+     vp.TopLeftX = 0;
 @@ -187,11 +225,11 @@
      ID3D11DeviceContext1_PSSetConstantBuffers(context, 0, 1, &ps_cb);
      ID3D11DeviceContext1_PSSetShader(context, render_target->ps, NULL, 0);

@@ -221,7 +221,11 @@ apply_all_in_dir() {
     -W winedbg-Process_Arguments \
     -W winemac.drv-no-flicker-patch \
     -W ws2_32-af_unix \
-    -W inseng-Implementation
+    -W inseng-Implementation \
+    -W gdiplus-Performance-Improvements \
+    -W win32u-NtGdiExtTextOutW-rotation
+
+    apply_patch "../patches/wine-hotfixes/pending/win32u-NtGdiExtTextOutW-rotation.patch"
 
     # Manual sets use GE-rebased copies where their context overlaps our earlier patches.
     # A detailed list of why the above patches are disabled is listed below:

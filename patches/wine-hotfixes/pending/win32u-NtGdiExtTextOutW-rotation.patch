@@ -1,0 +1,60 @@
+From 91a8656c92eafa768869c83f4b1242ab9fa7b8f3 Mon Sep 17 00:00:00 2001
+From: Dmitry Timoshkov <dmitry@baikal.ru>
+Date: Wed, 22 Nov 2023 11:51:23 +0300
+Subject: [PATCH] win32u: NtGdiExtTextOutW() should translate x,y from logical
+ to device units at the last step.
+
+Bug: https://bugs.winehq.org/show_bug.cgi?id=33190
+
+Signed-off-by: Dmitry Timoshkov <dmitry@baikal.ru>
+---
+ dlls/win32u/font.c | 15 +++++++--------
+ 1 file changed, 7 insertions(+), 8 deletions(-)
+
+diff --git a/dlls/win32u/font.c b/dlls/win32u/font.c
+index 8fbd8dc3f01..c57bedb2a3a 100644
+--- a/dlls/win32u/font.c
++++ b/dlls/win32u/font.c
+@@ -5930,12 +5930,6 @@ BOOL WINAPI NtGdiExtTextOutW( HDC hdc, INT x, INT y, UINT flags, const RECT *lpr
+         sinEsc = 0;
+     }
+ 
+-    pt.x = x;
+-    pt.y = y;
+-    lp_to_dp(dc, &pt, 1);
+-    x = pt.x;
+-    y = pt.y;
+-
+     need_background = (dc->attr->background_mode != TRANSPARENT) &&
+                       !((flags & ETO_CLIPPED) && (flags & ETO_OPAQUE));
+     need_width = ((align & (TA_LEFT | TA_RIGHT | TA_CENTER)) != TA_LEFT) ||
+@@ -6091,8 +6085,6 @@ BOOL WINAPI NtGdiExtTextOutW( HDC hdc, INT x, INT y, UINT flags, const RECT *lpr
+         width = desired[1];
+     }
+ 
+-    tm.tmAscent = abs(INTERNAL_YWSTODS(dc, tm.tmAscent));
+-    tm.tmDescent = abs(INTERNAL_YWSTODS(dc, tm.tmDescent));
+     switch( align & (TA_LEFT | TA_RIGHT | TA_CENTER) )
+     {
+     case TA_LEFT:
+@@ -6149,11 +6141,18 @@ BOOL WINAPI NtGdiExtTextOutW( HDC hdc, INT x, INT y, UINT flags, const RECT *lpr
+             text_box.bottom = y + tm.tmDescent;
+ 
+             if (flags & ETO_CLIPPED) intersect_rect( &text_box, &text_box, &rc );
++            lp_to_dp(dc, (POINT *)&text_box, 2);
+             if (!IsRectEmpty( &text_box ))
+                 physdev->funcs->pExtTextOut( physdev, 0, 0, ETO_OPAQUE, &text_box, NULL, 0, NULL );
+         }
+     }
+ 
++    pt.x = x;
++    pt.y = y;
++    lp_to_dp(dc, &pt, 1);
++    x = pt.x;
++    y = pt.y;
++
+     ret = physdev->funcs->pExtTextOut( physdev, x, y, (flags & ~ETO_OPAQUE), &rc,
+                                        str, count, (INT*)deltas );
+ 
+-- 
+2.45.2

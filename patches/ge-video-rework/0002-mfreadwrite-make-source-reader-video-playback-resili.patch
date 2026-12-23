@@ -125,10 +125,9 @@ index 6107757..357a692 100644
  
  static ULONG source_reader_addref(struct source_reader *reader)
  {
-@@ -222,14 +250,32 @@ static ULONG source_reader_addref(struct source_reader *reader)
- 
- static void transform_entry_destroy(struct transform_entry *entry)
+@@ -271,13 +299,31 @@ static void transform_entry_destroy(struct transform_entry *entry)
  {
+     transform_entry_clear_standby_sample(entry);
 +    if (entry->allocator_type)
 +        IMFMediaType_Release(entry->allocator_type);
 +    if (entry->allocator)
@@ -743,7 +742,7 @@ index 6107757..357a692 100644
              return hr;
          if (SUCCEEDED(hr = IMFTransform_ProcessInput(entry->transform, 0, sample, 0)))
          {
-@@ -784,11 +1196,28 @@ static HRESULT set_matching_transform_output_type(IMFTransform *transform, IMFMe
+@@ -835,12 +1247,29 @@ static HRESULT set_matching_transform_output_type(IMFTransform *transform, IMFMe
  /* update the transform output type while keeping subtype which matches the old output type */
  static HRESULT transform_entry_update_output_type(struct transform_entry *entry, IMFMediaType *old_output_type)
  {
@@ -751,6 +750,7 @@ index 6107757..357a692 100644
 +    DWORD flags = 0;
      HRESULT hr;
  
+     transform_entry_clear_standby_sample(entry);
 -    if (SUCCEEDED(hr = set_matching_transform_output_type(entry->transform, old_output_type)))
 -        entry->pending_flags |= MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED;
 +    if (FAILED(hr = set_matching_transform_output_type(entry->transform, old_output_type)))
@@ -796,15 +796,16 @@ index 6107757..357a692 100644
              IMFAttributes_SetUINT32(attributes, &MF_SA_D3D11_BINDFLAGS, 1024);
  
          IMFAttributes_Release(attributes);
-@@ -873,7 +1305,7 @@ static HRESULT source_reader_pull_transform_samples(struct source_reader *reader
-         IMFMediaType *media_type;
+@@ -936,8 +1368,8 @@ static HRESULT source_reader_pull_transform_samples(struct source_reader *reader
+                 out_buffer.pSample = entry->standby_sample;
+                 entry->standby_sample = NULL;
+             }
+-            else if (FAILED(hr = source_reader_allocate_stream_sample(entry->transform, &stream_info, &out_buffer.pSample)))
++            else if (FAILED(hr = source_reader_allocate_stream_sample(reader, entry, &stream_info, &out_buffer.pSample)))
+                 break;
  
-         if (!(stream_info.dwFlags & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES))
--                && FAILED(hr = source_reader_allocate_stream_sample(entry->transform, &stream_info, &out_buffer.pSample)))
-+                && FAILED(hr = source_reader_allocate_stream_sample(reader, entry, &stream_info, &out_buffer.pSample)))
-             break;
- 
-         if (upstream_state == MFT_STATE_DRAINED && entry->state == MFT_STATE_READY)
+             external_sample = out_buffer.pSample;
+         }
 @@ -905,7 +1337,7 @@ static HRESULT source_reader_pull_transform_samples(struct source_reader *reader
  
              entry->pending_flags = 0;

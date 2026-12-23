@@ -25,7 +25,7 @@ diff --git a/server/handle.c b/server/handle.c
 index a88f94a3395..3169c826fdc 100644
 --- a/server/handle.c
 +++ b/server/handle.c
-@@ -434,13 +434,28 @@ unsigned int close_handle( struct process *process, obj_handle_t handle )
+@@ -471,28 +471,43 @@ unsigned int close_handle( struct process *process, obj_handle_t handle )
      if (!(entry = get_handle( process, handle ))) return STATUS_INVALID_HANDLE;
      if (entry->access & RESERVED_CLOSE_PROTECT) return STATUS_HANDLE_NOT_CLOSABLE;
      obj = entry->ptr;
@@ -42,18 +42,38 @@ index a88f94a3395..3169c826fdc 100644
 +        return STATUS_HANDLE_NOT_CLOSABLE;
 +    }
  
-     table = handle_is_global(handle) ? global_table : process->handles;
+     if (handle_is_global(handle))
+     {
+         table = global_table;
+         index = handle_to_index( handle_global_to_local( handle ) );
+     }
+     else
+     {
+         table = process->handles;
+     }
 -    table->entries[index].ptr = NULL;
--    if (index < table->free) table->free = index;
--    if (index == table->last) shrink_handle_table( table );
--    release_object_from_handle( obj );
+-    if (index == table->last)
 +    if (table)  /* otherwise the table teardown already released the handle */
-+    {
+     {
+-        table->last--;
+-        shrink_handle_table( table );
+-    }
+-    else
+-    {
+-        freelist_push( table, index );
 +        table->entries[index].ptr = NULL;
-+        if (index < table->free) table->free = index;
-+        if (index == table->last) shrink_handle_table( table );
++        if (index == table->last)
++        {
++            table->last--;
++            shrink_handle_table( table );
++        }
++        else
++        {
++            freelist_push( table, index );
++        }
 +        release_object_from_handle( obj );
-+    }
+     }
+-    release_object_from_handle( obj );
 +    release_object( obj );
 +    release_object( process );
      return STATUS_SUCCESS;

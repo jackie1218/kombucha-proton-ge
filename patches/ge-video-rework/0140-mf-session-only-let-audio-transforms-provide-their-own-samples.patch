@@ -48,12 +48,14 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  static HRESULT allocate_output_samples(const struct media_session *session, struct topo_node *node,
          MFT_OUTPUT_DATA_BUFFER *buffers)
  {
-@@ -3784,7 +3806,7 @@
+@@ -3808,9 +3830,9 @@
  
          if (FAILED(hr = IMFTransform_GetOutputStreamInfo(node->object.transform, buffers[i].dwStreamID, &stream_info)))
              return hr;
--        if (!(stream_info.dwFlags & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES))
-+        if (!transform_output_provides_samples(node, buffers[i].dwStreamID, stream_info.dwFlags)
-                 && FAILED(hr = transform_get_external_output_sample(session, node, i, &stream_info, &buffers[i].pSample)))
-             return hr;
-     }
+-        if (!(stream_info.dwFlags & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES)))
++        if (!transform_output_provides_samples(node, buffers[i].dwStreamID, stream_info.dwFlags))
+         {
+             if (FAILED(hr = transform_get_external_output_sample(session, node, i, &stream_info, &buffers[i].pSample)))
+                 return hr;
+             external_samples[i] = buffers[i].pSample;
+         }
