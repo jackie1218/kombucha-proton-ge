@@ -18,8 +18,8 @@ test to require fresh samples while discarding two preroll outputs.
 diff --git a/dlls/mf/session.c b/dlls/mf/session.c
 --- a/dlls/mf/session.c
 +++ b/dlls/mf/session.c
-@@ -3839,10 +3839,9 @@
-     if (FAILED(hr = allocate_output_samples(session, node, buffers)))
+@@ -3880,10 +3880,9 @@
+     if (FAILED(hr = allocate_output_samples(session, node, buffers, external_samples)))
          goto done;
  
 -    status = 0;
@@ -31,7 +31,7 @@ diff --git a/dlls/mf/session.c b/dlls/mf/session.c
          hr = IMFTransform_ProcessOutput(node->object.transform, 0, node->u.transform.output_count, buffers, &status);
          if (hr == MF_E_TRANSFORM_STREAM_CHANGE && SUCCEEDED(hr = transform_node_format_changed(node, buffers)))
          {
-@@ -3854,8 +3853,17 @@
+@@ -3895,8 +3894,18 @@
  
              hr = IMFTransform_ProcessOutput(node->object.transform, 0, node->u.transform.output_count, buffers, &status);
          }
@@ -43,7 +43,8 @@ diff --git a/dlls/mf/session.c b/dlls/mf/session.c
 +         * need an output sample on the next attempt to drain the decoder. */
 +        release_output_samples(node, buffers);
 +        memset(buffers, 0, node->u.transform.output_count * sizeof(*buffers));
-+        if (FAILED(hr = allocate_output_samples(session, node, buffers)))
++        memset(external_samples, 0, node->u.transform.output_count * sizeof(*external_samples));
++        if (FAILED(hr = allocate_output_samples(session, node, buffers, external_samples)))
 +            goto done;
      }
 -    while (hr == S_OK && transform_node_markin_need_more_input(session, node, buffers));

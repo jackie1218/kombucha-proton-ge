@@ -97,9 +97,11 @@ diff --git a/dlls/win32u/cursoricon.c b/dlls/win32u/cursoricon.c
  static struct cursoricon_object *get_icon_ptr( HICON handle )
  {
      struct cursoricon_object *obj = get_user_handle_ptr( handle, NTUSER_OBJ_ICON );
-@@ -143,6 +201,9 @@
- 
-     TRACE( "%p\n", cursor );
+@@ -128,8 +186,11 @@
+             release_user_handle_ptr( obj );
+             return cursor;
+         }
+     }
  
 +    /* Publish before the server forwards this handle to the window owner. */
 +    if (cursor) share_cursor( cursor );

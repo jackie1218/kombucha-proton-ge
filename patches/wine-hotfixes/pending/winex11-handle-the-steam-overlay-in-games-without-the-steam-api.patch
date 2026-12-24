@@ -31,12 +31,14 @@ diff --git a/dlls/winex11.drv/event.c b/dlls/winex11.drv/event.c
 index b3a1b19..8edd4d9 100644
 --- a/dlls/winex11.drv/event.c
 +++ b/dlls/winex11.drv/event.c
-@@ -530,6 +530,13 @@ BOOL X11DRV_ProcessEvents( DWORD mask )
+@@ -514,6 +514,15 @@ BOOL X11DRV_ProcessEvents( DWORD mask )
  
      if (!data) return FALSE;
      if (data->current_event) mask = 0;  /* don't process nested events */
 +    else
 +    {
++        LARGE_INTEGER timeout = { 0 };
++
 +        /* this may signal the overlay for games without the Steam API */
 +        update_steam_overlay_state();
 +        if (NtWaitForSingleObject(steam_overlay_event, FALSE, &timeout) == WAIT_OBJECT_0)
