@@ -1,0 +1,305 @@
+Subject: [PATCH] d3d9: Composite partial presents in Vulkan instead of GDI fallback
+
+For non-rotating windowed D3D9 swapchains (such as D3DSWAPEFFECT_COPY used by
+WPF / wpfgfx_v0400.dll), DXVK previously fell back to PresentImageGDI()
+(StretchBlt via GetDCEx) whenever pDestRect did not cover the entire window.
+
+When an application alternates full-window Vulkan PresentImage() calls with
+partial dirty-rect PresentImageGDI() calls (e.g. moving the mouse over UI
+elements or switching screens in Assetto Corsa Content Manager), X11 GDI
+drawing onto whole_window with IncludeInferiors fights with the active Vulkan
+swapchain on client_window, breaks Xwayland flip presentation, triggers
+VK_SUBOPTIMAL_KHR swapchain recreations (causing whole-window black flashes),
+and leaves partially updated elements on top of stale/white window surfaces.
+
+Composite partial presents into a persistent per-window GPU image and present
+the full composited image through the Vulkan swapchain whenever the window has
+already presented via Vulkan or the backbuffer matches the window client area.
+Legacy mixed-GDI apps that only ever partial-copy a smaller backbuffer without
+creating a Vulkan presentation still retain the GDI fallback path.
+---
+diff --git a/src/d3d9/d3d9_swapchain.cpp b/src/d3d9/d3d9_swapchain.cpp
+index eee5a6df..dfb4a620 100644
+--- a/src/d3d9/d3d9_swapchain.cpp
++++ b/src/d3d9/d3d9_swapchain.cpp
+@@ -181,7 +181,13 @@ namespace dxvk {
+     }
+ 
+ #ifdef _WIN32
+-    const bool useGDIFallback = m_partialCopy && !SwapWithFrontBuffer();
++    const bool canCompositePartial =
++      m_swapchainExtent.width > 0 && m_swapchainExtent.height > 0 &&
++      (m_wctx->hasPresented ||
++       (m_presentParams.BackBufferWidth  == m_swapchainExtent.width &&
++        m_presentParams.BackBufferHeight == m_swapchainExtent.height));
++
++    const bool useGDIFallback = m_partialCopy && !SwapWithFrontBuffer() && !canCompositePartial;
+     if (useGDIFallback)
+       return PresentImageGDI(m_window);
+ #endif
+@@ -683,6 +689,13 @@ namespace dxvk {
+ 
+     UpdatePresentParameters();
+ 
++    for (auto& p : m_presenters) {
++      p.second.presentImage     = nullptr;
++      p.second.presentImageView = nullptr;
++      p.second.presentBlitView  = nullptr;
++      p.second.hasPresented     = false;
++    }
++
+     hr = CreateBackBuffers(m_presentParams.BackBufferCount, m_presentParams.Flags);
+     if (FAILED(hr))
+       return hr;
+@@ -885,6 +898,8 @@ namespace dxvk {
+     status = m_wctx->presenter->acquireNextImage(sync, backBuffer);
+ 
+     if (status >= 0 && status != VK_NOT_READY) {
++      m_wctx->hasPresented = true;
++
+       VkRect2D srcRect = {
+         {  int32_t(m_srcRect.left),                    int32_t(m_srcRect.top)                    },
+         { uint32_t(m_srcRect.right - m_srcRect.left), uint32_t(m_srcRect.bottom - m_srcRect.top) } };
+@@ -893,6 +908,153 @@ namespace dxvk {
+         {  int32_t(m_dstRect.left),                    int32_t(m_dstRect.top)                    },
+         { uint32_t(m_dstRect.right - m_dstRect.left), uint32_t(m_dstRect.bottom - m_dstRect.top) } };
+ 
++      Rc<DxvkImageView> presentSrcView = swapImageView;
++      Rc<DxvkImageView> compositeDstView;
++      Rc<DxvkImageView> compositeSrcView;
++      bool initPresentImage = false;
++      bool seedFullBackBuffer = false;
++      bool doCompositeBlit = false;
++      std::array<VkOffset3D, 2> blitSrcOffsets = {};
++      std::array<VkOffset3D, 2> blitDstOffsets = {};
++      VkFilter blitFilter = VK_FILTER_NEAREST;
++
++      // For non-rotating windowed swapchains (e.g. D3DSWAPEFFECT_COPY used by WPF),
++      // composite partial dirty-rect presents into a persistent per-window GPU image
++      // instead of falling back to GDI StretchBlt, which fights with the Vulkan
++      // swapchain on X11/Xwayland and causes flickering and swapchain recreation.
++      const bool useComposite = !SwapWithFrontBuffer()
++        && (m_partialCopy || m_wctx->presentImage != nullptr)
++        && m_swapchainExtent.width > 0 && m_swapchainExtent.height > 0;
++
++      if (useComposite) {
++        const bool needsCreate = !m_wctx->presentImage
++          || m_wctx->presentImage->info().extent.width  != m_swapchainExtent.width
++          || m_wctx->presentImage->info().extent.height != m_swapchainExtent.height
++          || m_wctx->presentImage->info().format        != swapImage->info().format;
++
++        if (needsCreate) {
++          DxvkImageCreateInfo presentInfo;
++          presentInfo.type        = VK_IMAGE_TYPE_2D;
++          presentInfo.format      = swapImage->info().format;
++          presentInfo.flags       = 0;
++          presentInfo.sampleCount = VK_SAMPLE_COUNT_1_BIT;
++          presentInfo.extent      = { m_swapchainExtent.width, m_swapchainExtent.height, 1u };
++          presentInfo.numLayers   = 1u;
++          presentInfo.mipLevels   = 1u;
++          presentInfo.usage       = VK_IMAGE_USAGE_SAMPLED_BIT
++                                  | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT
++                                  | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
++          presentInfo.stages      = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT
++                                  | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
++                                  | VK_PIPELINE_STAGE_TRANSFER_BIT;
++          presentInfo.access      = VK_ACCESS_SHADER_READ_BIT
++                                  | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
++                                  | VK_ACCESS_TRANSFER_WRITE_BIT;
++          presentInfo.tiling      = VK_IMAGE_TILING_OPTIMAL;
++          presentInfo.layout      = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
++          presentInfo.colorSpace  = m_colorspace;
++
++          m_wctx->presentImage = m_device->createImage(
++            presentInfo, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
++
++          DxvkImageViewKey sampleKey;
++          sampleKey.viewType      = VK_IMAGE_VIEW_TYPE_2D;
++          sampleKey.usage         = VK_IMAGE_USAGE_SAMPLED_BIT;
++          sampleKey.format        = presentInfo.format;
++          sampleKey.aspects       = VK_IMAGE_ASPECT_COLOR_BIT;
++          sampleKey.mipIndex      = 0u;
++          sampleKey.mipCount      = 1u;
++          sampleKey.layerIndex    = 0u;
++          sampleKey.layerCount    = 1u;
++          sampleKey.packedSwizzle = swapImageView->info().packedSwizzle;
++
++          m_wctx->presentImageView = m_wctx->presentImage->createView(sampleKey);
++
++          DxvkImageViewKey blitKey;
++          blitKey.viewType        = VK_IMAGE_VIEW_TYPE_2D;
++          blitKey.usage           = VK_IMAGE_USAGE_TRANSFER_DST_BIT;
++          blitKey.format          = presentInfo.format;
++          blitKey.aspects         = VK_IMAGE_ASPECT_COLOR_BIT;
++          blitKey.mipIndex        = 0u;
++          blitKey.mipCount        = 1u;
++          blitKey.layerIndex      = 0u;
++          blitKey.layerCount      = 1u;
++
++          m_wctx->presentBlitView = m_wctx->presentImage->createView(blitKey);
++          initPresentImage = true;
++
++          seedFullBackBuffer =
++             swapImage->info().extent.width  == m_swapchainExtent.width
++          && swapImage->info().extent.height == m_swapchainExtent.height
++          && m_srcRect.left   == m_dstRect.left
++          && m_srcRect.top    == m_dstRect.top
++          && m_srcRect.right  == m_dstRect.right
++          && m_srcRect.bottom == m_dstRect.bottom;
++        }
++
++        DxvkImageViewKey srcBlitKey;
++        srcBlitKey.viewType   = VK_IMAGE_VIEW_TYPE_2D;
++        srcBlitKey.usage      = VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
++        srcBlitKey.format     = swapImage->info().format;
++        srcBlitKey.aspects    = VK_IMAGE_ASPECT_COLOR_BIT;
++        srcBlitKey.mipIndex   = 0u;
++        srcBlitKey.mipCount   = 1u;
++        srcBlitKey.layerIndex = 0u;
++        srcBlitKey.layerCount = 1u;
++
++        compositeSrcView = swapImage->createView(srcBlitKey);
++        compositeDstView = m_wctx->presentBlitView;
++
++        int32_t srcW = int32_t(swapImage->info().extent.width);
++        int32_t srcH = int32_t(swapImage->info().extent.height);
++        int32_t dstW = int32_t(m_swapchainExtent.width);
++        int32_t dstH = int32_t(m_swapchainExtent.height);
++
++        int32_t sx0 = int32_t(m_srcRect.left);
++        int32_t sy0 = int32_t(m_srcRect.top);
++        int32_t sx1 = int32_t(m_srcRect.right);
++        int32_t sy1 = int32_t(m_srcRect.bottom);
++        int32_t dx0 = int32_t(m_dstRect.left);
++        int32_t dy0 = int32_t(m_dstRect.top);
++        int32_t dx1 = int32_t(m_dstRect.right);
++        int32_t dy1 = int32_t(m_dstRect.bottom);
++
++        if (sx1 > sx0 && sy1 > sy0 && dx1 > dx0 && dy1 > dy0) {
++          if (sx1 - sx0 == dx1 - dx0 && sy1 - sy0 == dy1 - dy0) {
++            int32_t clipL = std::max({ 0, -sx0, -dx0 });
++            int32_t clipT = std::max({ 0, -sy0, -dy0 });
++            int32_t clipR = std::max({ 0, sx1 - srcW, dx1 - dstW });
++            int32_t clipB = std::max({ 0, sy1 - srcH, dy1 - dstH });
++            sx0 += clipL; dx0 += clipL;
++            sy0 += clipT; dy0 += clipT;
++            sx1 -= clipR; dx1 -= clipR;
++            sy1 -= clipB; dy1 -= clipB;
++          } else {
++            sx0 = std::clamp(sx0, 0, srcW);
++            sy0 = std::clamp(sy0, 0, srcH);
++            sx1 = std::clamp(sx1, 0, srcW);
++            sy1 = std::clamp(sy1, 0, srcH);
++            dx0 = std::clamp(dx0, 0, dstW);
++            dy0 = std::clamp(dy0, 0, dstH);
++            dx1 = std::clamp(dx1, 0, dstW);
++            dy1 = std::clamp(dy1, 0, dstH);
++            blitFilter = VK_FILTER_LINEAR;
++          }
++
++          if (sx1 > sx0 && sy1 > sy0 && dx1 > dx0 && dy1 > dy0) {
++            blitSrcOffsets[0] = { sx0, sy0, 0 };
++            blitSrcOffsets[1] = { sx1, sy1, 1 };
++            blitDstOffsets[0] = { dx0, dy0, 0 };
++            blitDstOffsets[1] = { dx1, dy1, 1 };
++            doCompositeBlit = true;
++          }
++        }
++
++        presentSrcView = m_wctx->presentImageView;
++        srcRect = { { 0, 0 }, m_swapchainExtent };
++        dstRect = { { 0, 0 }, m_swapchainExtent };
++      }
++
+       // Bump frame ID
+       m_wctx->frameId += 1;
+ 
+@@ -909,21 +1071,57 @@ namespace dxvk {
+       viewInfo.layerCount = 1u;
+ 
+       m_parent->EmitCs([
+-        cDevice         = m_device,
+-        cPresenter      = m_wctx->presenter,
+-        cBlitter        = m_blitter,
+-        cHud            = m_hud,
+-        cColorSpace     = m_colorspace,
+-        cSrcView        = swapImageView,
+-        cSrcRect        = srcRect,
+-        cDstView        = backBuffer->createView(viewInfo),
+-        cDstRect        = dstRect,
+-        cSync           = sync,
+-        cFrameId        = m_wctx->frameId
++        cDevice             = m_device,
++        cPresenter          = m_wctx->presenter,
++        cBlitter            = m_blitter,
++        cHud                = m_hud,
++        cColorSpace         = m_colorspace,
++        cSrcView            = presentSrcView,
++        cSrcRect            = srcRect,
++        cDstView            = backBuffer->createView(viewInfo),
++        cDstRect            = dstRect,
++        cCompositeDstView   = compositeDstView,
++        cCompositeSrcView   = compositeSrcView,
++        cInitPresentImage   = initPresentImage,
++        cSeedFullBackBuffer = seedFullBackBuffer,
++        cDoCompositeBlit    = doCompositeBlit,
++        cBlitSrcOffsets     = blitSrcOffsets,
++        cBlitDstOffsets     = blitDstOffsets,
++        cBlitFilter         = blitFilter,
++        cPresentExtent      = m_swapchainExtent,
++        cSync               = sync,
++        cFrameId            = m_wctx->frameId
+       ] (DxvkContext* ctx) {
+         if (cHud)
+           cHud->update(*cPresenter);
+ 
++        if (cCompositeDstView) {
++          if (cInitPresentImage) {
++            ctx->initImage(cCompositeDstView->image(), VK_IMAGE_LAYOUT_UNDEFINED);
++
++            if (cSeedFullBackBuffer) {
++              VkOffset3D fullOffsets[2] = {
++                { 0, 0, 0 },
++                { int32_t(cPresentExtent.width), int32_t(cPresentExtent.height), 1 }
++              };
++              ctx->blitImageView(
++                cCompositeDstView, fullOffsets,
++                cCompositeSrcView, fullOffsets,
++                VK_FILTER_NEAREST);
++            } else if (cDoCompositeBlit) {
++              ctx->blitImageView(
++                cCompositeDstView, cBlitDstOffsets.data(),
++                cCompositeSrcView, cBlitSrcOffsets.data(),
++                cBlitFilter);
++            }
++          } else if (cDoCompositeBlit) {
++            ctx->blitImageView(
++              cCompositeDstView, cBlitDstOffsets.data(),
++              cCompositeSrcView, cBlitSrcOffsets.data(),
++              cBlitFilter);
++          }
++        }
++
+         // Update back buffer color space as necessary
+         if (cSrcView->image()->info().colorSpace != cColorSpace) {
+           DxvkImageUsageInfo usage = { };
+diff --git a/src/d3d9/d3d9_swapchain.h b/src/d3d9/d3d9_swapchain.h
+index e31e737b..3fd4d972 100644
+--- a/src/d3d9/d3d9_swapchain.h
++++ b/src/d3d9/d3d9_swapchain.h
+@@ -53,10 +53,15 @@ namespace dxvk {
+   struct D3D9WindowContext {
+     Rc<Presenter>                  presenter;
+ 
++    Rc<DxvkImage>                  presentImage;
++    Rc<DxvkImageView>              presentImageView;
++    Rc<DxvkImageView>              presentBlitView;
++
+     uint64_t                       frameId = D3D9DeviceEx::MaxFrameLatency;
+     Rc<sync::Fence>                frameLatencySignal;
+ 
+     uint32_t                       deviceResetCounter = 0u;
++    bool                           hasPresented = false;
+   };
+ 
+   using D3D9SwapChainExBase = D3D9DeviceChild<IDirect3DSwapChain9Ex>;

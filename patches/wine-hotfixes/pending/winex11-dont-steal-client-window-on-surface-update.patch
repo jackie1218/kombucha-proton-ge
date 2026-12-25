@@ -1,0 +1,74 @@
+Subject: [PATCH] winex11: Don't detach/reattach active client_window on surface updates
+
+Applications with multiple Vulkan/D3D9 surfaces bound to the same HWND (such as
+WPF apps on multi-monitor setups creating implicit 1x1 and per-adapter swapchains)
+register several client_surfaces on a single window.
+
+Previously, client_surface_update_offscreen() unconditionally called
+attach_client_window() even during x11drv_client_surface_update() (triggered by
+WM_WINDOWPOSCHANGED for every surface on the HWND). Each inactive surface detached
+the active presenting client_window to dummy_parent and reparented itself onto
+whole_window, exposing the black background, triggering Expose/WM_ERASEBKGND, and
+causing VK_SUBOPTIMAL_KHR swapchain recreations (or leaving an inactive blank
+client_window covering the window).
+
+Only attach during update() when no client_window is currently attached, and let
+X11DRV_client_surface_present() claim data->client_window when a surface actually
+presents.
+---
+--- a/dlls/winex11.drv/init.c
++++ b/dlls/winex11.drv/init.c
+@@ -546,7 +546,7 @@
+     XMoveWindow( gdi_display, surface->window, surface->changes.x, surface->changes.y );
+ }
+ 
+-static void client_surface_update_offscreen( HWND hwnd, struct x11drv_client_surface *surface )
++static void client_surface_update_offscreen( HWND hwnd, struct x11drv_client_surface *surface, BOOL force_attach )
+ {
+     BOOL offscreen = needs_offscreen_rendering( hwnd );
+     struct x11drv_win_data *data;
+@@ -557,9 +557,10 @@
+     {
+         if (!offscreen && (data = get_win_data( hwnd )))
+         {
+-            attach_client_window( data, surface->window );
++            BOOL attach = force_attach || !data->client_window;
++            if (attach) attach_client_window( data, surface->window );
+             release_win_data( data );
+-            client_surface_restore_position( surface );
++            if (attach) client_surface_restore_position( surface );
+         }
+         return;
+     }
+@@ -598,10 +599,11 @@
+ 
+     if ((data = get_win_data( hwnd )))
+     {
++        BOOL attach = !offscreen && (force_attach || !data->client_window);
+         if (offscreen) detach_client_window( data, surface->window );
+-        else attach_client_window( data, surface->window );
++        else if (attach) attach_client_window( data, surface->window );
+         release_win_data( data );
+-        if (!offscreen) client_surface_restore_position( surface );
++        if (attach) client_surface_restore_position( surface );
+     }
+ 
+     XFlush( gdi_display );
+@@ -613,7 +615,7 @@
+     HWND hwnd = client->hwnd;
+ 
+     client_surface_update_geometry( hwnd, surface );
+-    client_surface_update_offscreen( hwnd, surface );
++    client_surface_update_offscreen( hwnd, surface, FALSE );
+ }
+ 
+ #ifdef HAVE_LIBXXSHM
+@@ -1054,7 +1056,7 @@
+     HRGN region;
+ 
+     client_surface_update_geometry( hwnd, surface );
+-    client_surface_update_offscreen( hwnd, surface );
++    client_surface_update_offscreen( hwnd, surface, TRUE );
+ 
+     if (!hdc)
+     {

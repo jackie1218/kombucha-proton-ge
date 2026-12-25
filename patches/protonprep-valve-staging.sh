@@ -26,6 +26,8 @@ apply_all_in_dir() {
     patch -Np1 < ../patches/dxvk/layered-overlay-dxvk.patch
     # Keep child-rendering backpressure from repeatedly recreating launcher swapchains.
     apply_patch "../patches/dxvk/dxvk-preserve-swapchain-on-acquire-backpressure.patch"
+    # Composite partial D3D9 presents in Vulkan to avoid GDI/Vulkan flickering (e.g. WPF apps).
+    apply_patch "../patches/dxvk/d3d9-composite-partial-present-in-vulkan.patch"
     apply_patch "../patches/dxvk/dxgi-defer-initial-fullscreen-for-probe-swapchains.patch"
     apply_patch "../patches/dxvk/dxgi-follow-d3d12-fullscreen-client-resizes.patch"
     # FFXIV: keep emulated fullscreen when focus moves to another window (#639).
@@ -885,6 +887,9 @@ apply_all_in_dir() {
 
     echo "WINE: -X11- win32u, winex11: draw the child windows of exclusive fullscreen GL windows scaled (Star Wars Galactic Battlegrounds name prompt)"
     apply_patch "../patches/wine-hotfixes/pending/win32u-winex11-draw-the-child-windows-of-exclusive-fullscreen-gl-windows-scaled.patch"
+
+    echo "WINE: -X11- winex11: avoid detaching/reattaching active client_window on surface updates (WPF multi-surface flicker)"
+    apply_patch "../patches/wine-hotfixes/pending/winex11-dont-steal-client-window-on-surface-update.patch"
 
     echo "WINE: -DINPUT- report input lost for devices unacquired by a foreground change (Ducati World Championship crash after restore)"
     apply_patch "../patches/wine-hotfixes/pending/dinput-report-input-lost-for-devices-unacquired-by-focus-loss.patch"
