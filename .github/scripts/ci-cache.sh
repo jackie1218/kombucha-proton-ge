@@ -139,7 +139,7 @@ cmd_cleanup_disk() {
 cmd_ensure_oras() {
     export PATH="$HOME/.local/bin:$PATH"
     if command -v oras >/dev/null 2>&1; then
-        oras version | head -n 1
+        oras version | sed -n '1p'
         return 0
     fi
 
@@ -162,7 +162,7 @@ cmd_ensure_oras() {
     if [[ -n "${GITHUB_PATH:-}" ]]; then
         echo "$HOME/.local/bin" >> "$GITHUB_PATH"
     fi
-    "$HOME/.local/bin/oras" version | head -n 1
+    "$HOME/.local/bin/oras" version | sed -n '1p'
 }
 
 cmd_oci_login() {
@@ -288,7 +288,7 @@ cmd_oci_pull_extract() {
     fi
 
     local archive
-    archive="$(find "$tmpdir" -maxdepth 2 -type f -name '*.tar.zst' | head -n 1)"
+    archive="$(find "$tmpdir" -maxdepth 2 -type f -name '*.tar.zst' | sed -n '1p')"
     if [[ -z "$archive" ]]; then
         echo "::warning::No .tar.zst archive found in OCI artifact $ref"
         rm -rf "$tmpdir"
