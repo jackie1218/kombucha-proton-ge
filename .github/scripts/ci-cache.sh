@@ -146,14 +146,19 @@ cmd_ensure_oras() {
     mkdir -p "$HOME/.local/bin"
     local tmpdir
     tmpdir="$(mktemp -d)"
-    trap 'rm -rf "$tmpdir"' RETURN
 
     local tarball="oras_${ORAS_VERSION}_linux_amd64.tar.gz"
     local url="https://github.com/oras-project/oras/releases/download/v${ORAS_VERSION}/${tarball}"
-    curl -fsSL --retry 3 -o "$tmpdir/$tarball" "$url"
-    echo "${ORAS_SHA256}  ${tmpdir}/${tarball}" | sha256sum -c -
-    tar -xzf "$tmpdir/$tarball" -C "$tmpdir" oras
-    install -m 0755 "$tmpdir/oras" "$HOME/.local/bin/oras"
+    if ! (
+        curl -fsSL --retry 3 -o "$tmpdir/$tarball" "$url" &&
+        echo "${ORAS_SHA256}  ${tmpdir}/${tarball}" | sha256sum -c - &&
+        tar -xzf "$tmpdir/$tarball" -C "$tmpdir" oras &&
+        install -m 0755 "$tmpdir/oras" "$HOME/.local/bin/oras"
+    ); then
+        rm -rf "$tmpdir"
+        return 1
+    fi
+    rm -rf "$tmpdir"
     if [[ -n "${GITHUB_PATH:-}" ]]; then
         echo "$HOME/.local/bin" >> "$GITHUB_PATH"
     fi
@@ -276,9 +281,9 @@ cmd_oci_pull_extract() {
 
     local tmpdir
     tmpdir="$(mktemp -d)"
-    trap 'rm -rf "$tmpdir"' RETURN
 
     if ! oras pull -o "$tmpdir" "$ref"; then
+        rm -rf "$tmpdir"
         return 1
     fi
 
@@ -286,11 +291,15 @@ cmd_oci_pull_extract() {
     archive="$(find "$tmpdir" -maxdepth 2 -type f -name '*.tar.zst' | head -n 1)"
     if [[ -z "$archive" ]]; then
         echo "::warning::No .tar.zst archive found in OCI artifact $ref"
+        rm -rf "$tmpdir"
         return 1
     fi
 
     mkdir -p "$dest_dir"
-    tar -I 'zstd -d -T0' -xf "$archive" -C "$dest_dir"
+    local rc=0
+    tar -I 'zstd -d -T0' -xf "$archive" -C "$dest_dir" || rc=$?
+    rm -rf "$tmpdir"
+    return "$rc"
 }
 
 cmd_submodules() {
