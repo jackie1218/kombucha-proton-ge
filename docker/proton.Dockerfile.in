@@ -52,7 +52,7 @@ RUN cd /tmp \
 && mkdir build \
 && cd build \
 && cmake .. -DCMAKE_BUILD_TYPE=Release \
-&& make \
+&& make -j"$(nproc)" \
 && cp ninja $(which ninja) \
 && cd / \
 && rm -rf /tmp/ninja-@NINJA_VERSION@

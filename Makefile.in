@@ -100,6 +100,13 @@ VENDOR_PKGS += \
 	hdr-colorspace
 endif
 
+# Query CPU core count at build time; respect an explicit numeric -jN when passed,
+# and fall back to NPROC when -j is omitted or bare (-j without a number).
+NPROC := $(shell nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)
+_MAKE_J = $(firstword $(patsubst -j%,%,$(filter -j%,$(MAKEFLAGS))))
+J = $(if $(_MAKE_J),$(_MAKE_J),$(NPROC))
+SUBMAKE_J = $(if $(filter -j%,$(MAKEFLAGS)),,-j$(J))
+
 ifeq ($(CONTAINER),1) # inside the container
 
 HOST_ARCH := $(shell uname -m)
@@ -156,8 +163,6 @@ endif
 all: all-dist | $(DST_DIR)
 all-dist: | $(DST_DIR)
 dist: all
-
-J = $(patsubst -j%,%,$(filter -j%,$(MAKEFLAGS)))
 
 include $(SRC)/make/utility.mk
 include $(SRC)/make/rules-source.mk
@@ -314,7 +319,7 @@ $(OBJ)/.bzip2-%-build:
 	@echo ":: building bzip2-$*..." >&2
 	rsync --filter=:C --exclude '*~' --exclude .git --exclude compile_commands.json --info=name -Oarx --delete "$(BZIP2_SRC)/" "$(BZIP2_$*_OBJ)/" $(--quiet?)
 	+$(MAKE) -C "$(BZIP2_$*_OBJ)" -f Makefile-libbz2_so clean
-	+$(MAKE) -C "$(BZIP2_$*_OBJ)" -f Makefile-libbz2_so \
+	+$(MAKE) $(SUBMAKE_J) -C "$(BZIP2_$*_OBJ)" -f Makefile-libbz2_so \
 	    CC="$($*-unix_TARGET)-gcc" \
 	    CFLAGS="-fpic -fPIC -Wall -Winline -O2 -g -D_FILE_OFFSET_BITS=64 $($*_CFLAGS) $(CFLAGS)" \
 	    LDFLAGS="$($*_LDFLAGS) $(LDFLAGS)"
@@ -808,8 +813,8 @@ $(OBJ)/.discord-rpc-bridge-post-source:
 $(OBJ)/.discord-rpc-bridge-x86_64-build:
 	@echo ":: building discord-rpc-bridge-x86_64..." >&2
 	rsync -arx "$(DISCORD_RPC_BRIDGE_SRC)/" "$(DISCORD_RPC_BRIDGE_x86_64_OBJ)/"
-	env $(DISCORD_RPC_BRIDGE_x86_64_ENV) \
-	    $(MAKE) -C "$(DISCORD_RPC_BRIDGE_x86_64_OBJ)" build
+	+env $(DISCORD_RPC_BRIDGE_x86_64_ENV) \
+	    $(MAKE) $(SUBMAKE_J) -C "$(DISCORD_RPC_BRIDGE_x86_64_OBJ)" build
 	touch $@
 
 $(OBJ)/.discord-rpc-bridge-x86_64-post-build:
@@ -1164,8 +1169,8 @@ $(eval $(call create-rules-common,eac,EAC,i386,unix))
 $(OBJ)/.eac-x86_64-build:
 	@echo ":: building eac-x86_64..." >&2
 	rsync -arx "$(EAC_SRC)/" "$(EAC_x86_64_OBJ)/"
-	env $(EAC_x86_64_ENV) \
-	$(MAKE) -C "$(EAC_x86_64_OBJ)" WINE_OBJ="$(WINE_x86_64_OBJ)" HOST="x86_64-w64-mingw32" CROSSCXX="x86_64-w64-mingw32-g++" BIT="64"
+	+env $(EAC_x86_64_ENV) \
+	$(MAKE) $(SUBMAKE_J) -C "$(EAC_x86_64_OBJ)" WINE_OBJ="$(WINE_x86_64_OBJ)" HOST="x86_64-w64-mingw32" CROSSCXX="x86_64-w64-mingw32-g++" BIT="64"
 	mkdir -p $(OBJ)/dist-eac/v2/lib/x86_64-linux-gnu
 	$(call install-strip,$(EAC_x86_64_OBJ)/easyanticheat.so,$(OBJ)/dist-eac/v2/lib/x86_64-linux-gnu)
 	$(call install-strip,$(EAC_x86_64_OBJ)/easyanticheat.dll,$(OBJ)/dist-eac/v2/lib/x86_64-linux-gnu)
@@ -1176,8 +1181,8 @@ $(OBJ)/.eac-x86_64-build:
 $(OBJ)/.eac-i386-build:
 	@echo ":: building eac-i386..." >&2
 	rsync -arx "$(EAC_SRC)/" "$(EAC_i386_OBJ)/"
-	env $(EAC_i386_ENV) \
-	$(MAKE) -C "$(EAC_i386_OBJ)" WINE_OBJ="$(WINE_i386_OBJ)" HOST="i686-w64-mingw32" CROSSCXX="i686-w64-mingw32-g++" BIT="32"
+	+env $(EAC_i386_ENV) \
+	$(MAKE) $(SUBMAKE_J) -C "$(EAC_i386_OBJ)" WINE_OBJ="$(WINE_i386_OBJ)" HOST="i686-w64-mingw32" CROSSCXX="i686-w64-mingw32-g++" BIT="32"
 	mkdir -p $(OBJ)/dist-eac/v2/lib32
 	$(call install-strip,$(EAC_i386_OBJ)/easyanticheat.so,$(OBJ)/dist-eac/v2/lib32)
 	$(call install-strip,$(EAC_i386_OBJ)/easyanticheat.dll,$(OBJ)/dist-eac/v2/lib32)
@@ -1199,7 +1204,7 @@ $(OBJ)/.symstore-x86_64-build: $(OBJ)/.wine-x86_64-post-build
 	mkdir -p "$(SYMSTORE_SRC)" "$(SYMSTORE_x86_64_OBJ)"
 	rsync --filter=:C --exclude '*~' --exclude .git -Oarx --delete "$(abspath $(SRCDIR)/symstore)/" "$(SYMSTORE_SRC)/" $(--quiet?)
 	rsync -arx "$(SYMSTORE_SRC)/" "$(SYMSTORE_x86_64_OBJ)/"
-	+$(MAKE) -C "$(SYMSTORE_x86_64_OBJ)" SYMSTORE_CFLAGS="-I$(WINE_SRC)/include -I$(WINE_x86_64_OBJ)/include"
+	+$(MAKE) $(SUBMAKE_J) -C "$(SYMSTORE_x86_64_OBJ)" SYMSTORE_CFLAGS="-I$(WINE_SRC)/include -I$(WINE_x86_64_OBJ)/include"
 	touch $@
 
 .PHONY: symstore symstore-tarball
@@ -1557,7 +1562,7 @@ $(WINEMONO_RUNTIME_STAMP): $(WINEMONO_SOURCE_STAMP)
 	mkdir -p $(WINEMONO_RUNTIME_SRC)/build $(WINEMONO_RUNTIME_SRC)/image
 	# mono.make appends a PDB filename even for DWARF; override its PDB linker flags.
 	# Keep GCC support code in the DLL; the SDK's libgcc DLL is not distributed.
-	+CCACHE_BASEDIR=$(WINEMONO_RUNTIME_SRC) $(MAKE) -C $(WINEMONO_RUNTIME_SRC) AUTO_LLVM_MINGW=0 \
+	+CCACHE_BASEDIR=$(WINEMONO_RUNTIME_SRC) $(MAKE) $(SUBMAKE_J) -C $(WINEMONO_RUNTIME_SRC) AUTO_LLVM_MINGW=0 \
 	    MINGW_x86=$(i386-windows_TARGET) MINGW_x86_64=$(x86_64-windows_TARGET) \
 	    ENABLE_DEBUG_SYMBOLS=1 PREFER_DWARF_SYMBOLS=1 \
 	    PDB_LDFLAGS_LIBMONO_x86=-static-libgcc PDB_LDFLAGS_LIBMONO_x86_64=-static-libgcc \
@@ -1567,7 +1572,7 @@ $(WINEMONO_RUNTIME_STAMP): $(WINEMONO_SOURCE_STAMP)
 $(WINEMONO_DRAWING_STAMP): $(WINEMONO_RUNTIME_STAMP)
 	# Use Mono's own compiler bootstrap and Windows class-library profile.
 	# Only System.Drawing is packaged; keep the other release assemblies intact.
-	+$(MAKE) -C $(WINEMONO_RUNTIME_SRC) AUTO_LLVM_MINGW=0 \
+	+$(MAKE) $(SUBMAKE_J) -C $(WINEMONO_RUNTIME_SRC) AUTO_LLVM_MINGW=0 \
 	    BUILDDIR=$(WINEMONO_RUNTIME_SRC)/build build_profiles=net_4_x \
 	    $(WINEMONO_RUNTIME_SRC)/build/mono-unix/.built-win32
 	test -s $(WINEMONO_DRAWING_SRC)/System.Drawing.dll
@@ -1575,7 +1580,7 @@ $(WINEMONO_DRAWING_STAMP): $(WINEMONO_RUNTIME_STAMP)
 
 $(WINEMONO_FNA_STAMP): $(WINEMONO_DRAWING_STAMP)
 	# Reuse the host Mono compiler; retain the release's FNA3D and XNA ABI stubs.
-	+$(MAKE) -C $(WINEMONO_RUNTIME_SRC) AUTO_LLVM_MINGW=0 \
+	+$(MAKE) $(SUBMAKE_J) -C $(WINEMONO_RUNTIME_SRC) AUTO_LLVM_MINGW=0 \
 	    BUILDDIR=$(WINEMONO_RUNTIME_SRC)/build build_profiles=net_4_x WineMono.FNA.dll
 	test -s $(WINEMONO_RUNTIME_SRC)/FNA/bin/Release/WineMono.FNA.dll
 	touch $@
@@ -1783,7 +1788,7 @@ $(OBJ)/.xrandr-configure: $(XRANDR_OBJ)/config.status
 	touch $@
 
 $(OBJ)/.xrandr-build: $(OBJ)/.xrandr-configure $(XRANDR_OBJ)/config.status
-	cd $(XRANDR_OBJ) && env $(XRANDR_ENV) $(MAKE)
+	+cd $(XRANDR_OBJ) && env $(XRANDR_ENV) $(MAKE) $(SUBMAKE_J)
 	cd $(XRANDR_OBJ) && env $(XRANDR_ENV) $(MAKE) install
 	touch $@
 
@@ -1906,14 +1911,14 @@ $(OBJ)/.protonfixes-post-source:
 
 $(OBJ)/.protonfixes-x86_64-build:
 	+cd $(PROTONFIXES_SRC) && \
-	env $(PROTONFIXES_x86_64_ENV) BUILD=$(PROTONFIXES_x86_64_OBJ) TARGET_ARCH=$(TARGET_ARCH) $(MAKE)
+	env $(PROTONFIXES_x86_64_ENV) BUILD=$(PROTONFIXES_x86_64_OBJ) TARGET_ARCH=$(TARGET_ARCH) $(MAKE) $(SUBMAKE_J)
 	+cd $(PROTONFIXES_SRC) && \
 	env $(PROTONFIXES_x86_64_ENV) BUILD=$(PROTONFIXES_x86_64_OBJ) DIST=$(PROTONFIXES_x86_64_DST) TARGET_ARCH=$(TARGET_ARCH) $(MAKE) install
 	touch $@
 
 $(OBJ)/.protonfixes-aarch64-build:
 	+cd $(PROTONFIXES_SRC) && \
-	env $(PROTONFIXES_aarch64_ENV) BUILD=$(PROTONFIXES_aarch64_OBJ) TARGET_ARCH=$(TARGET_ARCH) $(MAKE)
+	env $(PROTONFIXES_aarch64_ENV) BUILD=$(PROTONFIXES_aarch64_OBJ) TARGET_ARCH=$(TARGET_ARCH) $(MAKE) $(SUBMAKE_J)
 	+cd $(PROTONFIXES_SRC) && \
 	env $(PROTONFIXES_aarch64_ENV) BUILD=$(PROTONFIXES_aarch64_OBJ) DIST=$(PROTONFIXES_aarch64_DST) TARGET_ARCH=$(TARGET_ARCH) $(MAKE) install
 	touch $@
@@ -2024,10 +2029,10 @@ distclean: dist-distclean
 .PHONY: module32 module64 module
 
 module32: | all-source wine-i386-configure
-	+$(MAKE) -j$(J) $(filter -j%,$(MAKEFLAGS)) $(MFLAGS) $(MAKEOVERRIDES) -C $(WINE_i386_OBJ)/dlls/$(module)
+	+$(MAKE) $(SUBMAKE_J) $(filter-out -j% --jobserver-auth=% --jobserver-fds=%,$(MFLAGS)) $(MAKEOVERRIDES) -C $(WINE_i386_OBJ)/dlls/$(module)
 
 module64: | all-source wine-x86_64-configure
-	+$(MAKE) -j$(J) $(filter -j%,$(MAKEFLAGS)) $(MFLAGS) $(MAKEOVERRIDES) -C $(WINE_x86_64_OBJ)/dlls/$(module)
+	+$(MAKE) $(SUBMAKE_J) $(filter-out -j% --jobserver-auth=% --jobserver-fds=%,$(MFLAGS)) $(MAKEOVERRIDES) -C $(WINE_x86_64_OBJ)/dlls/$(module)
 
 module: | all-source wine-configure
 module: module32 module64
@@ -2036,7 +2041,7 @@ module: module32 module64
 else # outside of the container
 ###############################
 
-J := $(shell nproc)
+CONTAINER_MFLAGS = $(filter-out -j% --jobserver-auth=% --jobserver-fds=%,$(MFLAGS))
 
 # If CC is coming from make's defaults or nowhere, use our own default.  Otherwise respect environment.
 CCACHE_ENV := $(patsubst %,-e %,$(shell env|cut -d= -f1|grep '^CCACHE_'))
@@ -2060,19 +2065,19 @@ ifeq ($(CONTAINER_ENGINE),)
 endif
 
 DOCKER_BASE = $(CONTAINER_ENGINE) run --rm -v $(SRC):$(SRC)$(CONTAINER_MOUNT_OPTS) -v $(OBJ):$(OBJ)$(CONTAINER_MOUNT_OPTS) \
-                -w $(OBJ) -e MAKEFLAGS \
+                -w $(OBJ) \
                 $(DOCKER_OPTS) $(STEAMRT_IMAGE)
 
 .PHONY: dist deploy redist symstore-tarball vendor-sysroot wine-mono-overlay fonts-dist ccache-stats
 .DEFAULT dist deploy symstore-tarball vendor-sysroot wine-mono-overlay fonts-dist:
 	if [ "$(ENABLE_CCACHE)" = "1" ]; then mkdir -p $(CCACHE_DIR); fi
 	mkdir -p $(CARGO_HOME)
-	$(DOCKER_BASE) $(MAKE) -j$(J) $(filter -j%,$(MAKEFLAGS)) -f $(firstword $(MAKEFILE_LIST)) $(MFLAGS) $(MAKEOVERRIDES) CONTAINER=1 $@
+	$(DOCKER_BASE) $(MAKE) -j$(J) -f $(firstword $(MAKEFILE_LIST)) $(CONTAINER_MFLAGS) $(MAKEOVERRIDES) CONTAINER=1 $@
 
 redist:
 	if [ "$(ENABLE_CCACHE)" = "1" ]; then mkdir -p $(CCACHE_DIR); fi
 	mkdir -p $(CARGO_HOME)
-	$(DOCKER_BASE) $(MAKE) -j$(J) $(filter -j%,$(MAKEFLAGS)) -f $(firstword $(MAKEFILE_LIST)) $(MFLAGS) $(MAKEOVERRIDES) CONTAINER=1 all
+	$(DOCKER_BASE) $(MAKE) -j$(J) -f $(firstword $(MAKEFILE_LIST)) $(CONTAINER_MFLAGS) $(MAKEOVERRIDES) CONTAINER=1 all
 	if command -v pigz >/dev/null 2>&1; then \
 	    tar --transform "flags=rh;s,^dist,$(BUILD_NAME)," -I "pigz -p$(J)" -cf "$(BUILD_NAME).tar.gz" -C "$(OBJ)" dist; \
 	else \

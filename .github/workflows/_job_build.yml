@@ -140,8 +140,10 @@ jobs:
           OCI_REPO: ${{ needs.cache-check.outputs.oci_repo }}
           VENDOR_TAG: ${{ needs.cache-check.outputs.vendor_tag }}
         run: |
+          NPROC="$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)"
+          echo ":: Building vendor-sysroot with ${NPROC} CPU threads"
           SOURCE_DATE_EPOCH="$(git -C .. log -1 --format=%ct)"
-          make -s -j"$(nproc)" SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" vendor-sysroot
+          make -s -j"${NPROC}" SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" vendor-sysroot
 
           # Pack only vendor outputs (dist/ contains only vendor files right now)
           # and dst-<pkg>-* directories plus the build path marker.
@@ -171,8 +173,10 @@ jobs:
           OCI_REPO: ${{ needs.cache-check.outputs.oci_repo }}
           FONTS_TAG: ${{ needs.cache-check.outputs.fonts_tag }}
         run: |
+          NPROC="$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)"
+          echo ":: Building fonts with ${NPROC} CPU threads"
           SOURCE_DATE_EPOCH="$(git -C .. log -1 --format=%ct)"
-          make -s -j"$(nproc)" SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" fonts-dist
+          make -s -j"${NPROC}" SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" fonts-dist
 
           tar -I 'zstd -T0 -3' -cf /tmp/fonts.tar.zst -C dist/files/share/fonts .
           ls -lh /tmp/fonts.tar.zst
@@ -227,8 +231,10 @@ jobs:
           OCI_REPO: ${{ needs.cache-check.outputs.oci_repo }}
           WINE_MONO_TAG: ${{ needs.cache-check.outputs.wine_mono_tag }}
         run: |
+          NPROC="$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)"
+          echo ":: Building wine-mono-overlay with ${NPROC} CPU threads"
           SOURCE_DATE_EPOCH="$(git -C .. log -1 --format=%ct)"
-          make -s -j"$(nproc)" SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" wine-mono-overlay
+          make -s -j"${NPROC}" SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" wine-mono-overlay
 
           tar -I 'zstd -T0 -3' -cf /tmp/wine-mono-overlay.tar.zst -C wine-mono-overlay .
           ls -lh /tmp/wine-mono-overlay.tar.zst
@@ -378,10 +384,12 @@ jobs:
           WINE_MONO_RESTORED: ${{ steps.oci-restore.outputs.wine_mono_restored }}
           FONTS_RESTORED: ${{ steps.oci-restore.outputs.fonts_restored }}
         run: |
+          NPROC="$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)"
+          echo ":: Building ${{ inputs.name }} with ${NPROC} CPU threads"
           SOURCE_DATE_EPOCH="$(git -C .. log -1 --format=%ct)"
           make_args=(
             -s
-            -j"$(nproc)"
+            -j"${NPROC}"
             "SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH}"
           )
           if [[ "$VENDOR_RESTORED" == "true" ]]; then

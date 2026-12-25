@@ -85,7 +85,7 @@ DOCKER = docker
 	    -re 's!@LLVM_MINGW_URLBASE@!$(LLVM_MINGW_URLBASE)!g' \
 	    -re 's!@LLVM_MINGW_SOURCE@!$(LLVM_MINGW_SOURCE)!g' \
 	    -re 's!@LLVM_MINGW_SHA256@!$(LLVM_MINGW_SHA256)!g' \
-	    -re 's!@J@!$(shell nproc)!g' \
+	    -re 's!@J@!$(shell nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)!g' \
 	    $< >$@
 
 %-i686.Dockerfile.in: %.Dockerfile.in
