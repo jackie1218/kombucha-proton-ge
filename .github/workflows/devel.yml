@@ -2,6 +2,10 @@ name: Development
 
 on: workflow_dispatch
 
+permissions:
+  contents: read
+  packages: write
+
 concurrency:
   group: ${{ github.ref_name }}
   cancel-in-progress: true

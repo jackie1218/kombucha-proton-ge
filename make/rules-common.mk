@@ -14,11 +14,12 @@ $(2)_$(3)_BINDIR ?= $$($(2)_$(3)_DST)/bin
 $(2)_$(3)_LIBDIR ?= $$($(2)_$(3)_DST)/lib
 $(2)_$(3)_INCDIR ?= $$($(2)_$(3)_DST)/include
 
+ifeq ($$(filter $(1),$$(PREBUILT_PKGS)),)
 $$(OBJ)/.$(1)-$(3)-configure: $$(shell mkdir -p $$($(2)_$(3)_OBJ))
 $$(OBJ)/.$(1)-$(3)-configure: CCACHE_BASEDIR = $$($(2)_SRC)
-$$(OBJ)/.$(1)-$(3)-configure: $$(patsubst %,%-$(3)-build,$$($(2)_DEPENDS) $$($(2)_$(3)_DEPENDS))
-$$(OBJ)/.$(1)-$(3)-configure: $$(patsubst %,%-$$(HOST_ARCH)-build,$$($(2)_HOST_DEPENDS))
-$$(OBJ)/.$(1)-$(3)-configure: | $$(OBJ)/.$(1)-post-source
+$$(OBJ)/.$(1)-$(3)-configure: $$(patsubst %,%-$(3)-build,$$(filter-out $$(PREBUILT_PKGS),$$($(2)_DEPENDS) $$($(2)_$(3)_DEPENDS)))
+$$(OBJ)/.$(1)-$(3)-configure: $$(patsubst %,%-$$(HOST_ARCH)-build,$$(filter-out $$(PREBUILT_PKGS),$$($(2)_HOST_DEPENDS)))
+$$(OBJ)/.$(1)-$(3)-configure: | $$(OBJ)/.$(1)-post-source $$(patsubst %,%-$(3)-build,$$(filter $$(PREBUILT_PKGS),$$($(2)_DEPENDS) $$($(2)_$(3)_DEPENDS))) $$(patsubst %,%-$$(HOST_ARCH)-build,$$(filter $$(PREBUILT_PKGS),$$($(2)_HOST_DEPENDS)))
 
 $(1)-$(3)-configure: $$(OBJ)/.$(1)-$(3)-configure
 .INTERMEDIATE: $(1)-$(3)-configure
@@ -33,7 +34,7 @@ all-configure: $(1)-configure
 $$(OBJ)/.$(1)-$(3)-build: CCACHE_BASEDIR = $$($(2)_SRC)
 $$(OBJ)/.$(1)-$(3)-build: $$(OBJ)/.$(1)-source
 $$(OBJ)/.$(1)-$(3)-build: $$(OBJ)/.$(1)-$(3)-configure
-$$(OBJ)/.$(1)-$(3)-build: $$(patsubst %,$$(OBJ)/.%-$(3)-post-build,$$($(2)_DEPENDS) $$($(2)_$(3)_DEPENDS))
+$$(OBJ)/.$(1)-$(3)-build: $$(patsubst %,$$(OBJ)/.%-$(3)-post-build,$$(filter-out $$(PREBUILT_PKGS),$$($(2)_DEPENDS) $$($(2)_$(3)_DEPENDS)))
 
 $$(OBJ)/.$(1)-$(3)-post-build: $$(OBJ)/.$(1)-$(3)-build
 
@@ -95,6 +96,38 @@ all-$(3) $(1): $(1)-$(3)
 
 all: $(1)
 .PHONY: all
+else
+$(1)-$(3)-configure $(1)-$(3)-build $(1)-$(3)-dist:
+	@test -d "$$($(2)_$(3)_DST)" || { echo "!! missing prebuilt sysroot $$($(2)_$(3)_DST) for $(1)-$(3)" >&2; exit 1; }
+.PHONY: $(1)-$(3)-configure $(1)-$(3)-build $(1)-$(3)-dist
+
+all-$(3)-configure $(1)-configure: $(1)-$(3)-configure
+.PHONY: all-$(3)-configure $(1)-configure
+
+all-configure: $(1)-configure
+.PHONY: all-configure
+
+all-$(3)-build $(1)-build: $(1)-$(3)-build
+.PHONY: all-$(3)-build $(1)-build
+
+all-build: $(1)-build
+.PHONY: all-build
+
+all-$(3)-dist $(1)-dist: $(1)-$(3)-dist
+.PHONY: all-$(3)-dist $(1)-dist
+
+all-dist: $(1)-dist
+.PHONY: all-dist
+
+$(1)-$(3): $(1)-$(3)-dist
+.PHONY: $(1)-$(3)
+
+all-$(3) $(1): $(1)-$(3)
+.PHONY: all-$(3) $(1)
+
+all: $(1)
+.PHONY: all
+endif
 
 $(2)_$(3)_INCFLAGS = $$(foreach d,$$($(2)_$(3)_DEPS),-I$$($$(d)_$(3)_INCDIR))
 $(2)_$(3)_LIBFLAGS = $$(foreach d,$$($(2)_$(3)_DEPS),-L$$($$(d)_$(3)_LIBDIR)/$$($(3)-$(4)_LIBDIR))

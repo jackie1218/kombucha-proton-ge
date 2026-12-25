@@ -7,6 +7,7 @@
 define create-rules-cmake
 $(call create-rules-common,$(1),$(2),$(3),$(4))
 ifneq ($(findstring $(3)-$(4),$(ARCHS)),)
+ifeq ($$(filter $(1),$$(PREBUILT_PKGS)),)
 
 $$($(2)_SRC)/CMakeLists.txt: | $$(OBJ)/.$(1)-post-source
 $$(OBJ)/.$(1)-$(3)-configure: $$($(2)_SRC)/CMakeLists.txt
@@ -26,11 +27,12 @@ $$(OBJ)/.$(1)-$(3)-configure: $$($(2)_SRC)/CMakeLists.txt
 
 $$(OBJ)/.$(1)-$(3)-build:
 	@echo ":: building $(1)-$(3)..." >&2
-	cd "$$($(2)_$(3)_OBJ)" && env $$($(2)_$(3)_ENV) \
+	+cd "$$($(2)_$(3)_OBJ)" && env $$($(2)_$(3)_ENV) \
 	$$(MAKE)
 	cd "$$($(2)_$(3)_OBJ)" && env $$($(2)_$(3)_ENV) \
 	$$(MAKE) install
 	touch $$@
+endif
 endif
 endef
 

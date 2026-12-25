@@ -16,7 +16,11 @@ apply_all_in_dir() {
 ### (1) PREP SECTION ###
 
     # Wine-Mono is reset from its pinned release archive rather than a Git submodule.
-    bash ./patches/wine-mono/prepare.sh || exit 1
+    if [[ "${PROTONPREP_SKIP_WINEMONO:-0}" != "1" ]]; then
+        bash ./patches/wine-mono/prepare.sh || exit 1
+    else
+        echo "WINE-MONO: skipped (PROTONPREP_SKIP_WINEMONO=1)"
+    fi
 
     pushd dxvk
     git reset --hard HEAD
@@ -1158,9 +1162,13 @@ apply_all_in_dir() {
     echo "WINE: -PENDING- logoncli, ncrypt, rometadata, samcli: avoid 64-bit -Werror=type-limits"
     apply_patch "../patches/wine-hotfixes/pending/kombucha-fix-64bit-size-t-type-limits.patch"
 
-    echo "WINE: RUN AUTOCONF TOOLS/MAKE_REQUESTS"
-    autoreconf -f
-    ./tools/make_requests
+    if [[ "${PROTONPREP_SKIP_WINE_AUTORECONF:-0}" != "1" ]]; then
+        echo "WINE: RUN AUTOCONF TOOLS/MAKE_REQUESTS"
+        autoreconf -f
+        ./tools/make_requests
+    else
+        echo "WINE: skipping host autoreconf/make_requests (PROTONPREP_SKIP_WINE_AUTORECONF=1)"
+    fi
 
     popd
 

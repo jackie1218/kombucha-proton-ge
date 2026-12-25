@@ -20,12 +20,17 @@ $(2)_ORIGIN = $(realpath $(3))
 $(1)-rebuild:
 .PHONY: $(1)-rebuild
 
+ifeq ($$(filter $(1),$$(PREBUILT_PKGS)),)
 $$(OBJ)/.$(1)-source: SHELL := $$(SHELL)
 $$(OBJ)/.$(1)-source: $$(if $$(NO_MAKEFILE_DEPENDENCY),,$$(MAKEFILE_LIST))
-$$(OBJ)/.$(1)-source: $$(shell echo -n 'syncing $(1)... ' >&2 && \
-                              rsync --dry-run --filter=:C --exclude '*~' --exclude .git --exclude compile_commands.json $$($(2)_SOURCE_ARGS) --info=name -Oarx --delete "$$(abspath $(3))/" "$$($(2)_SRC)" | \
-                              grep -v -e ^$$$$ 2>/dev/null | grep -q ^ && echo $(1)-rebuild && \
-                              echo 'done, dirty' >&2 || echo 'done' >&2)
+$$(OBJ)/.$(1)-source: $$(shell if [ ! -d "$$($(2)_SRC)" ]; then \
+                                  echo $(1)-rebuild; \
+                              else \
+                                  echo -n 'syncing $(1)... ' >&2 && \
+                                  rsync --dry-run --filter=:C --exclude '*~' --exclude .git --exclude compile_commands.json $$($(2)_SOURCE_ARGS) --info=name -Oarx --delete "$$(abspath $(3))/" "$$($(2)_SRC)" | \
+                                  grep -v -e ^$$$$ 2>/dev/null | grep -q ^ && echo $(1)-rebuild && \
+                                  echo 'done, dirty' >&2 || echo 'done' >&2; \
+                              fi)
 	rsync --filter=:C --exclude '*~' --exclude .git --exclude compile_commands.json $$($(2)_SOURCE_ARGS) --info=name -Oarx --delete "$$(abspath $(3))/" "$$($(2)_SRC)" $(--quiet?)
 	touch $$@
 
@@ -33,6 +38,10 @@ $$(OBJ)/.$(1)-post-source: $$(OBJ)/.$(1)-source
 
 $(1)-source: $$(OBJ)/.$(1)-post-source
 .PHONY: $(1)-source
+else
+$(1)-source:
+.PHONY: $(1)-source
+endif
 
 all-source: $(1)-source
 .PHONY: all-source

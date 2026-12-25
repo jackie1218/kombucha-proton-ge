@@ -7,6 +7,7 @@
 define create-rules-configure
 $(call create-rules-common,$(1),$(2),$(3),$(4))
 ifneq ($(findstring $(3)-$(4),$(ARCHS)),)
+ifeq ($$(filter $(1),$$(PREBUILT_PKGS)),)
 
 ifeq ($(wildcard $($(2)_ORIGIN)/configure),)
 $(2)_CONFIGURE_DEPS = $$($(2)_SRC)/configure
@@ -36,6 +37,7 @@ $$(OBJ)/.$(1)-$(3)-build:
 	cd "$$($(2)_$(3)_OBJ)" && env $$($(2)_$(3)_ENV) \
 	$$(MAKE) install
 	touch $$@
+endif
 endif
 endef
 

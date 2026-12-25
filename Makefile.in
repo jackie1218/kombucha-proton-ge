@@ -67,6 +67,39 @@ endif
 $(DST_DIR):
 	mkdir -p $@
 
+PREBUILT_PKGS ?=
+VENDOR_PKGS := \
+	dav1d \
+	libxml2 \
+	libxkbcommon \
+	libpcap \
+	sbc \
+	xz \
+	bzip2 \
+	pipewire-alsa \
+	ffmpeg \
+	vulkan-headers \
+	spirv-headers \
+	glslang \
+	openxr \
+	piper-phonemize \
+	piper \
+	openfst \
+	kaldi \
+	vosk \
+	dxvk-nvapi \
+	dxvk-igdext
+ifneq ($(WITHOUT_VKLAYERS),1)
+VENDOR_PKGS += \
+	dxvk-nvapi-vkreflex-layer \
+	pyroveil \
+	vulkan-utility-libraries \
+	low_latency_layer \
+	vkbasalt \
+	steam-overlay-wayland \
+	hdr-colorspace
+endif
+
 ifeq ($(CONTAINER),1) # inside the container
 
 HOST_ARCH := $(shell uname -m)
@@ -161,21 +194,6 @@ $(eval $(call rules-meson,dav1d,aarch64,unix))
 
 
 ##
-## libsoup
-##
-
-LIBSOUP_MESON_ARGS = \
-	-Ddocs=disabled \
-	-Dautobahn=disabled \
-	-Dtls_check=false
-
-$(eval $(call rules-source,libsoup,$(SRCDIR)/libsoup))
-$(eval $(call rules-meson,libsoup,i386,unix))
-$(eval $(call rules-meson,libsoup,x86_64,unix))
-$(eval $(call rules-meson,libsoup,aarch64,unix))
-
-
-##
 ## libxml2
 ##
 
@@ -214,11 +232,13 @@ $(eval $(call rules-meson,libxkbcommon,aarch64,unix))
 ## wayland-protocols
 ##
 
+ifneq ($(findstring aarch64,$(unix_ARCHS)),)
 WAYLAND_PROTOCOLS_MESON_ARGS := \
 	-Dtests=false
 
 $(eval $(call rules-source,wayland-protocols,$(SRCDIR)/wayland-protocols))
 $(eval $(call rules-meson,wayland-protocols,aarch64,unix))
+endif
 
 
 ##
@@ -258,15 +278,6 @@ $(eval $(call rules-source,sbc,$(SRCDIR)/sbc))
 $(eval $(call rules-configure,sbc,i386,unix))
 $(eval $(call rules-configure,sbc,x86_64,unix))
 $(eval $(call rules-configure,sbc,aarch64,unix))
-
-##
-## graphene
-##
-
-$(eval $(call rules-source,graphene,$(SRCDIR)/graphene))
-$(eval $(call rules-meson,graphene,i386,unix))
-$(eval $(call rules-meson,graphene,x86_64,unix))
-$(eval $(call rules-meson,graphene,aarch64,unix))
 
 ##
 ## FFmpeg
@@ -382,6 +393,10 @@ FFMPEG_CONFIGURE_ARGS := \
 	--enable-bsfs \
 	--disable-decoder=vvc \
 
+ifeq ($(UNSTRIPPED_BUILD),)
+FFMPEG_CONFIGURE_ARGS += --disable-debug
+endif
+
 FFMPEG_i386-unix_CONFIGURE_ARGS := \
 	--cross-prefix=i686-linux-gnu- \
 	--arch=x86 \
@@ -432,10 +447,12 @@ $(eval $(call rules-cmake,spirv-headers,arm64ec,windows))
 ## glslang
 ##
 
-GLSLANG_CMAKE_ARGS := -DENABLE_OPT=0
+GLSLANG_CMAKE_ARGS := \
+	-DENABLE_OPT=0 \
+	-DENABLE_CTEST=OFF \
+	-DBUILD_TESTING=OFF
 
 $(eval $(call rules-source,glslang,$(SRCDIR)/glslang))
-$(eval $(call rules-cmake,glslang,i386,unix))
 $(eval $(call rules-cmake,glslang,x86_64,unix))
 $(eval $(call rules-cmake,glslang,aarch64,unix))
 
@@ -619,15 +636,13 @@ $(eval $(call rules-cmake,kaldi,i386,unix))
 $(eval $(call rules-cmake,kaldi,x86_64,unix))
 $(eval $(call rules-cmake,kaldi,aarch64,unix))
 
-# Kaldi calls cmake/gen_cmake_skeleton.py as a part of cmake invocation which
-# generates a bunch of cmake files in the source directory that are later
-# included. This causes sporadic failures as builds for all architectures share
-# the same source directory.
-#
-# The below assures that only a single configure/build step can run at a time.
+# Kaldi calls cmake/gen_cmake_skeleton.py during cmake configure, which writes
+# CMakeLists.txt files into the shared source directory. Serialize configure
+# across architectures, then allow both builds to run in parallel.
+ifeq ($(filter kaldi,$(PREBUILT_PKGS)),)
 $(OBJ)/.kaldi-x86_64-configure: $(OBJ)/.kaldi-i386-configure
 $(OBJ)/.kaldi-i386-build: $(OBJ)/.kaldi-x86_64-configure
-$(OBJ)/.kaldi-i386-build: $(OBJ)/.kaldi-x86_64-build
+endif
 
 ##
 ## vosk
@@ -1055,6 +1070,9 @@ include $(SRC)/vklayers/build-steam-overlay-wayland.mk
 include $(SRC)/vklayers/build-hdr-colorspace.mk
 endif # WITHOUT_VKLAYERS
 
+.PHONY: vendor-sysroot
+vendor-sysroot: $(VENDOR_PKGS) | $(DST_DIR)
+
 
 ##
 ## FEX
@@ -1173,19 +1191,21 @@ endif
 ## Windows Symbol Store creation
 ##
 
-SYMSTORE_DEPENDS = wine
+SYMSTORE_SRC := $(OBJ)/src-symstore
+SYMSTORE_x86_64_OBJ := $(OBJ)/obj-symstore-x86_64
 
-$(eval $(call rules-source,symstore,$(SRCDIR)/symstore))
-$(eval $(call create-rules-common,symstore,SYMSTORE,x86_64,unix))
-
-$(OBJ)/.symstore-x86_64-build:
+$(OBJ)/.symstore-x86_64-build: $(OBJ)/.wine-x86_64-post-build
 	@echo ":: building symstore helper..." >&2
+	mkdir -p "$(SYMSTORE_SRC)" "$(SYMSTORE_x86_64_OBJ)"
+	rsync --filter=:C --exclude '*~' --exclude .git -Oarx --delete "$(abspath $(SRCDIR)/symstore)/" "$(SYMSTORE_SRC)/" $(--quiet?)
 	rsync -arx "$(SYMSTORE_SRC)/" "$(SYMSTORE_x86_64_OBJ)/"
-	$(MAKE) -C "$(SYMSTORE_x86_64_OBJ)" SYMSTORE_CFLAGS="-I$(WINE_SRC)/include -I$(WINE_x86_64_OBJ)/include"
+	+$(MAKE) -C "$(SYMSTORE_x86_64_OBJ)" SYMSTORE_CFLAGS="-I$(WINE_SRC)/include -I$(WINE_x86_64_OBJ)/include"
 	touch $@
 
-.PHONY: symstore-tarball
-symstore-tarball:
+.PHONY: symstore symstore-tarball
+symstore: $(OBJ)/.symstore-x86_64-build
+
+symstore-tarball: $(OBJ)/.symstore-x86_64-build
 	mkdir -p $(OBJ)/symstore/$(BUILD_NAME)
 	$(SYMSTORE_x86_64_OBJ)/symstore --skip-managed $(DST_BASE) $(OBJ)/symstore/$(BUILD_NAME)
 	cd $(OBJ)/symstore/$(BUILD_NAME) && zip -r ../$(BUILD_NAME)-symstore.zip . >& /dev/null
@@ -1417,6 +1437,13 @@ fonts: $(alt_arial.ttf)
 fonts: $(lucon.ttf)
 
 DIST_FONTS := $(DST_DIR)/share/fonts
+ifneq ($(PREBUILT_FONTS_DIR),)
+$(DIST_FONTS):
+	@echo ":: installing prebuilt fonts..." >&2
+	test -s "$(PREBUILT_FONTS_DIR)/msyh.ttf" && test -s "$(PREBUILT_FONTS_DIR)/simsun.ttc" && test -d "$(PREBUILT_FONTS_DIR)/alt"
+	mkdir -p $@
+	cp -a "$(PREBUILT_FONTS_DIR)/." "$@"
+else
 $(DIST_FONTS): fonts
 	mkdir -p $@
 	cp $(FONTS_OBJ)/*.ttf "$@"
@@ -1426,6 +1453,10 @@ $(DIST_FONTS): fonts
 	cp $(FONTS_OBJ)/ume-gothic/msgothic.ttc "$@"
 	cp $(FONTS_OBJ)/source-han/malgun.ttf "$@"
 	cp -r $(FONTS_OBJ)/alt "$@"
+endif
+
+.PHONY: fonts-dist
+fonts-dist: $(DIST_FONTS)
 
 all-dist: $(DIST_FONTS)
 
@@ -1516,7 +1547,7 @@ $(WINEMONO_PREPARED): $(SRC)/patches/wine-mono/source.conf $(SRC)/patches/wine-m
 	@echo "Wine-Mono source is missing or stale; run ./patches/protonprep-valve-staging.sh first." >&2
 	@exit 1
 
-$(WINEMONO_SOURCE_STAMP): $(WINEMONO_PREPARED) $(SRC)/Makefile.in
+$(WINEMONO_SOURCE_STAMP): $(WINEMONO_PREPARED)
 	rm -rf $(WINEMONO_RUNTIME_SRC)
 	mkdir -p $(WINEMONO_RUNTIME_SRC)
 	rsync -a --exclude .proton-prepared $(SRC)/wine-mono/ $(WINEMONO_RUNTIME_SRC)/
@@ -1526,7 +1557,7 @@ $(WINEMONO_RUNTIME_STAMP): $(WINEMONO_SOURCE_STAMP)
 	mkdir -p $(WINEMONO_RUNTIME_SRC)/build $(WINEMONO_RUNTIME_SRC)/image
 	# mono.make appends a PDB filename even for DWARF; override its PDB linker flags.
 	# Keep GCC support code in the DLL; the SDK's libgcc DLL is not distributed.
-	+$(MAKE) -C $(WINEMONO_RUNTIME_SRC) AUTO_LLVM_MINGW=0 \
+	+CCACHE_BASEDIR=$(WINEMONO_RUNTIME_SRC) $(MAKE) -C $(WINEMONO_RUNTIME_SRC) AUTO_LLVM_MINGW=0 \
 	    MINGW_x86=$(i386-windows_TARGET) MINGW_x86_64=$(x86_64-windows_TARGET) \
 	    ENABLE_DEBUG_SYMBOLS=1 PREFER_DWARF_SYMBOLS=1 \
 	    PDB_LDFLAGS_LIBMONO_x86=-static-libgcc PDB_LDFLAGS_LIBMONO_x86_64=-static-libgcc \
@@ -1549,18 +1580,46 @@ $(WINEMONO_FNA_STAMP): $(WINEMONO_DRAWING_STAMP)
 	test -s $(WINEMONO_RUNTIME_SRC)/FNA/bin/Release/WineMono.FNA.dll
 	touch $@
 
+WINEMONO_OVERLAY_OUT := $(OBJ)/wine-mono-overlay
+
+$(WINEMONO_OVERLAY_OUT)/.built: $(WINEMONO_FNA_STAMP)
+	rm -rf $(WINEMONO_OVERLAY_OUT)
+	mkdir -p $(WINEMONO_OVERLAY_OUT)/bin $(WINEMONO_OVERLAY_OUT)/gac
+	cp $(WINEMONO_RUNTIME_SRC)/image/bin/libmono-2.0-x86.dll $(WINEMONO_RUNTIME_SRC)/image/bin/libmono-2.0-x86_64.dll $(WINEMONO_OVERLAY_OUT)/bin/
+	cp $(WINEMONO_RUNTIME_SRC)/image/bin/libmono-2.0-x86.dbg $(WINEMONO_RUNTIME_SRC)/image/bin/libmono-2.0-x86_64.dbg $(WINEMONO_OVERLAY_OUT)/bin/
+	cp $(WINEMONO_DRAWING_SRC)/System.Drawing.dll $(WINEMONO_OVERLAY_OUT)/
+	if test -f $(WINEMONO_DRAWING_SRC)/System.Drawing.pdb; then cp $(WINEMONO_DRAWING_SRC)/System.Drawing.pdb $(WINEMONO_OVERLAY_OUT)/; fi
+	set -- $(WINEMONO_RUNTIME_SRC)/image/lib/mono/gac/WineMono.FNA/*/WineMono.FNA.dll; \
+	    test "$$#" -eq 1 && test -s "$$1" || exit 1; \
+	    version=$$(basename "$$(dirname "$$1")"); \
+	    mkdir -p "$(WINEMONO_OVERLAY_OUT)/gac/$$version"; \
+	    cp "$$1" "$(WINEMONO_OVERLAY_OUT)/gac/$$version/WineMono.FNA.dll"
+	touch $@
+
+.PHONY: wine-mono-overlay
+wine-mono-overlay: $(WINEMONO_OVERLAY_OUT)/.built
+
 $(DIST_WINEMONO_TARGET): $(SRC)/contrib/$(WINEMONO_TARBALL)
 	mkdir -p $(DIST_WINEMONO_DIR)
 	rm -rf $(DIST_WINEMONO_DIR)/wine-mono-$(WINEMONO_VER)
 	tar --no-same-owner -xf $< -C $(DIST_WINEMONO_DIR)
 
-$(DIST_WINEMONO): $(DIST_WINEMONO_TARGET) $(WINEMONO_FNA_STAMP)
-	cp $(WINEMONO_RUNTIME_SRC)/image/bin/libmono-2.0-x86.dll $(WINEMONO_RUNTIME_SRC)/image/bin/libmono-2.0-x86_64.dll $(DIST_WINEMONO_TARGET)/bin/
-	cp $(WINEMONO_RUNTIME_SRC)/image/bin/libmono-2.0-x86.dbg $(WINEMONO_RUNTIME_SRC)/image/bin/libmono-2.0-x86_64.dbg $(DIST_WINEMONO_TARGET)/bin/
-	cp $(WINEMONO_DRAWING_SRC)/System.Drawing.dll $(DIST_WINEMONO_DRAWING)/
-	if test -f $(WINEMONO_DRAWING_SRC)/System.Drawing.pdb; then cp $(WINEMONO_DRAWING_SRC)/System.Drawing.pdb $(DIST_WINEMONO_DRAWING)/; fi
+ifneq ($(WINEMONO_OVERLAY_DIR),)
+WINEMONO_OVERLAY_SRC := $(WINEMONO_OVERLAY_DIR)
+$(DIST_WINEMONO): $(DIST_WINEMONO_TARGET)
+else
+WINEMONO_OVERLAY_SRC := $(WINEMONO_OVERLAY_OUT)
+$(DIST_WINEMONO): $(DIST_WINEMONO_TARGET) $(WINEMONO_OVERLAY_OUT)/.built
+endif
+	test -s "$(WINEMONO_OVERLAY_SRC)/bin/libmono-2.0-x86.dll" && test -s "$(WINEMONO_OVERLAY_SRC)/bin/libmono-2.0-x86_64.dll"
+	test -s "$(WINEMONO_OVERLAY_SRC)/bin/libmono-2.0-x86.dbg" && test -s "$(WINEMONO_OVERLAY_SRC)/bin/libmono-2.0-x86_64.dbg"
+	test -s "$(WINEMONO_OVERLAY_SRC)/System.Drawing.dll"
+	cp "$(WINEMONO_OVERLAY_SRC)/bin/libmono-2.0-x86.dll" "$(WINEMONO_OVERLAY_SRC)/bin/libmono-2.0-x86_64.dll" "$(DIST_WINEMONO_TARGET)/bin/"
+	cp "$(WINEMONO_OVERLAY_SRC)/bin/libmono-2.0-x86.dbg" "$(WINEMONO_OVERLAY_SRC)/bin/libmono-2.0-x86_64.dbg" "$(DIST_WINEMONO_TARGET)/bin/"
+	cp "$(WINEMONO_OVERLAY_SRC)/System.Drawing.dll" "$(DIST_WINEMONO_DRAWING)/"
+	if test -f "$(WINEMONO_OVERLAY_SRC)/System.Drawing.pdb"; then cp "$(WINEMONO_OVERLAY_SRC)/System.Drawing.pdb" "$(DIST_WINEMONO_DRAWING)/"; fi
 	# Require the exact assembly identity already shipped by the binary release.
-	set -- $(WINEMONO_RUNTIME_SRC)/image/lib/mono/gac/WineMono.FNA/*/WineMono.FNA.dll; \
+	set -- "$(WINEMONO_OVERLAY_SRC)"/gac/*/WineMono.FNA.dll; \
 	    test "$$#" -eq 1 && test -s "$$1" || exit 1; \
 	    version=$$(basename "$$(dirname "$$1")"); \
 	    dest="$(DIST_WINEMONO_TARGET)/lib/mono/gac/WineMono.FNA/$$version/WineMono.FNA.dll"; \
@@ -1575,7 +1634,7 @@ all-dist: $(DIST_WINEMONO)
 default_pfx: $(DIST_WINEMONO)
 
 mono-distclean::
-	rm -rf $(OBJ)/.wine-mono-dist
+	rm -rf $(OBJ)/.wine-mono-dist $(WINEMONO_OVERLAY_OUT)
 
 distclean: mono-distclean
 
@@ -1846,17 +1905,17 @@ $(OBJ)/.protonfixes-post-source:
 	touch $@
 
 $(OBJ)/.protonfixes-x86_64-build:
-	cd $(PROTONFIXES_SRC) && \
-	env $(PROTONFIXES_x86_64_ENV) BUILD=$(PROTONFIXES_x86_64_OBJ) TARGET_ARCH=$(TARGET_ARCH) make
-	cd $(PROTONFIXES_SRC) && \
-	env $(PROTONFIXES_x86_64_ENV) BUILD=$(PROTONFIXES_x86_64_OBJ) DIST=$(PROTONFIXES_x86_64_DST) TARGET_ARCH=$(TARGET_ARCH) make install
+	+cd $(PROTONFIXES_SRC) && \
+	env $(PROTONFIXES_x86_64_ENV) BUILD=$(PROTONFIXES_x86_64_OBJ) TARGET_ARCH=$(TARGET_ARCH) $(MAKE)
+	+cd $(PROTONFIXES_SRC) && \
+	env $(PROTONFIXES_x86_64_ENV) BUILD=$(PROTONFIXES_x86_64_OBJ) DIST=$(PROTONFIXES_x86_64_DST) TARGET_ARCH=$(TARGET_ARCH) $(MAKE) install
 	touch $@
 
 $(OBJ)/.protonfixes-aarch64-build:
-	cd $(PROTONFIXES_SRC) && \
-	env $(PROTONFIXES_aarch64_ENV) BUILD=$(PROTONFIXES_aarch64_OBJ) TARGET_ARCH=$(TARGET_ARCH) make
-	cd $(PROTONFIXES_SRC) && \
-	env $(PROTONFIXES_aarch64_ENV) BUILD=$(PROTONFIXES_aarch64_OBJ) DIST=$(PROTONFIXES_aarch64_DST) TARGET_ARCH=$(TARGET_ARCH) make install
+	+cd $(PROTONFIXES_SRC) && \
+	env $(PROTONFIXES_aarch64_ENV) BUILD=$(PROTONFIXES_aarch64_OBJ) TARGET_ARCH=$(TARGET_ARCH) $(MAKE)
+	+cd $(PROTONFIXES_SRC) && \
+	env $(PROTONFIXES_aarch64_ENV) BUILD=$(PROTONFIXES_aarch64_OBJ) DIST=$(PROTONFIXES_aarch64_DST) TARGET_ARCH=$(TARGET_ARCH) $(MAKE) install
 	touch $@
 
 PROTONFIXES_TARGET := $(addprefix $(DST_BASE)/,protonfixes)
@@ -1937,12 +1996,13 @@ deploy: all
 
 .PHONY: redist
 redist: all
-	mkdir -p $(REDIST_DIR)
-	rsync --delete -arx $(DST_BASE)/ $(REDIST_DIR)
-	mv $(REDIST_DIR) $(BUILD_NAME)
-	tar -cvzf $(BUILD_NAME).tar.gz $(BUILD_NAME)
+	if command -v pigz >/dev/null 2>&1; then \
+	    tar --transform "flags=rh;s,^dist,$(BUILD_NAME)," -I "pigz -p$(J)" -cf "$(BUILD_NAME).tar.gz" -C "$(OBJ)" dist; \
+	else \
+	    tar --transform "flags=rh;s,^dist,$(BUILD_NAME)," -czf "$(BUILD_NAME).tar.gz" -C "$(OBJ)" dist; \
+	fi
 	sha512sum $(BUILD_NAME).tar.gz > $(BUILD_NAME).sha512sum
-	sha256sum $(BUILD_NAME).* > SHA256SUMS
+	sha256sum $(BUILD_NAME).tar.gz $(BUILD_NAME).sha512sum > SHA256SUMS
 	@echo "Proton build available at $(BUILD_NAME).tar.gz"
 
 ##
@@ -2003,11 +2063,28 @@ DOCKER_BASE = $(CONTAINER_ENGINE) run --rm -v $(SRC):$(SRC)$(CONTAINER_MOUNT_OPT
                 -w $(OBJ) -e MAKEFLAGS \
                 $(DOCKER_OPTS) $(STEAMRT_IMAGE)
 
-.PHONY: dist deploy redist symstore-tarball
-.DEFAULT dist deploy redist symstore-tarball:
+.PHONY: dist deploy redist symstore-tarball vendor-sysroot wine-mono-overlay fonts-dist ccache-stats
+.DEFAULT dist deploy symstore-tarball vendor-sysroot wine-mono-overlay fonts-dist:
 	if [ "$(ENABLE_CCACHE)" = "1" ]; then mkdir -p $(CCACHE_DIR); fi
 	mkdir -p $(CARGO_HOME)
 	$(DOCKER_BASE) $(MAKE) -j$(J) $(filter -j%,$(MAKEFLAGS)) -f $(firstword $(MAKEFILE_LIST)) $(MFLAGS) $(MAKEOVERRIDES) CONTAINER=1 $@
+
+redist:
+	if [ "$(ENABLE_CCACHE)" = "1" ]; then mkdir -p $(CCACHE_DIR); fi
+	mkdir -p $(CARGO_HOME)
+	$(DOCKER_BASE) $(MAKE) -j$(J) $(filter -j%,$(MAKEFLAGS)) -f $(firstword $(MAKEFILE_LIST)) $(MFLAGS) $(MAKEOVERRIDES) CONTAINER=1 all
+	if command -v pigz >/dev/null 2>&1; then \
+	    tar --transform "flags=rh;s,^dist,$(BUILD_NAME)," -I "pigz -p$(J)" -cf "$(BUILD_NAME).tar.gz" -C "$(OBJ)" dist; \
+	else \
+	    tar --transform "flags=rh;s,^dist,$(BUILD_NAME)," -czf "$(BUILD_NAME).tar.gz" -C "$(OBJ)" dist; \
+	fi
+	sha512sum $(BUILD_NAME).tar.gz > $(BUILD_NAME).sha512sum
+	sha256sum $(BUILD_NAME).tar.gz $(BUILD_NAME).sha512sum > SHA256SUMS
+	@echo "Proton build available at $(BUILD_NAME).tar.gz"
+
+ccache-stats:
+	if [ "$(ENABLE_CCACHE)" = "1" ]; then mkdir -p $(CCACHE_DIR); fi
+	$(DOCKER_BASE) ccache -s
 
 
 .PHONY: test-container
@@ -2015,9 +2092,12 @@ test-container:
 	@echo >&2 ":: Testing container"
 	$(DOCKER_BASE) /bin/bash -c "echo Hello World!"
 
-.PHONY: get-steamrt-image
+.PHONY: get-steamrt-image get-vendor-pkgs
 get-steamrt-image:
 	echo $(STEAMRT_IMAGE)
+
+get-vendor-pkgs:
+	echo $(VENDOR_PKGS)
 
 STEAM_DIR := $(HOME)/.steam/root
 .PHONY: install

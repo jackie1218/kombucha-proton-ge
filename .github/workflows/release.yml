@@ -10,6 +10,7 @@ on:
 permissions:
   contents: write
   actions: read
+  packages: write
 
 concurrency:
   group: ${{ github.ref_name }}
@@ -27,27 +28,38 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
+    - name: Check existing release
+      id: check
+      shell: bash
+      run: |
+        if gh release view "${{ github.ref_name }}" --repo "${{ github.server_url }}/${{ github.repository }}" &>/dev/null; then
+          echo "Release ${{ github.ref_name }} already exists. Skipping creation."
+          echo "exists=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "exists=false" >> "$GITHUB_OUTPUT"
+        fi
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     - uses: actions/checkout@v6
+      if: steps.check.outputs.exists != 'true'
       with:
         fetch-depth: 0
         fetch-tags: true
     - name: Tags
+      if: steps.check.outputs.exists != 'true'
       shell: bash
       run: |
         git fetch origin +refs/tags/*:refs/tags/*
     - name: Create Release
       id: create
+      if: steps.check.outputs.exists != 'true'
       shell: bash
       run: |
-        if gh release view "${{ github.ref_name }}" --repo "${{ github.server_url }}/${{ github.repository }}" &>/dev/null; then
-          echo "Release ${{ github.ref_name }} already exists. Skipping creation."
-        else
-          gh release create "${{ github.ref_name }}" \
-            --latest \
-            --title "${{ github.ref_name }} Released" \
-            --notes-from-tag \
-            --verify-tag
-        fi
+        gh release create "${{ github.ref_name }}" \
+          --latest \
+          --title "${{ github.ref_name }} Released" \
+          --notes-from-tag \
+          --verify-tag
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         

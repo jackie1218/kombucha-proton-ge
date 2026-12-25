@@ -7,44 +7,254 @@ on:
         required: true
         type: string
 
+permissions:
+  contents: read
+  packages: write
+
 jobs:
+  cache-check:
+    name: Check build caches
+    runs-on: ubuntu-24.04
+    outputs:
+      steamrt_image: ${{ steps.keys.outputs.steamrt_image }}
+      oci_repo: ${{ steps.keys.outputs.oci_repo }}
+      ccache_tag: ${{ steps.keys.outputs.ccache_tag }}
+      vendor_tag: ${{ steps.keys.outputs.vendor_tag }}
+      wine_mono_tag: ${{ steps.keys.outputs.wine_mono_tag }}
+      fonts_tag: ${{ steps.keys.outputs.fonts_tag }}
+      contrib_tag: ${{ steps.keys.outputs.contrib_tag }}
+      oci_available: ${{ steps.probe.outputs.oci_available }}
+      vendor_hit: ${{ steps.probe.outputs.vendor_hit }}
+      wine_mono_hit: ${{ steps.probe.outputs.wine_mono_hit }}
+      fonts_hit: ${{ steps.probe.outputs.fonts_hit }}
+      contrib_hit: ${{ steps.probe.outputs.contrib_hit }}
+      ccache_hit: ${{ steps.probe.outputs.ccache_hit }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+          submodules: false
+
+      - name: Compute cache keys
+        id: keys
+        run: |
+          chmod +x .github/scripts/ci-cache.sh
+          .github/scripts/ci-cache.sh compute-keys | tee -a "$GITHUB_OUTPUT"
+
+      - name: Probe GHCR OCI caches
+        id: probe
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OCI_REPO: ${{ steps.keys.outputs.oci_repo }}
+          CCACHE_TAG: ${{ steps.keys.outputs.ccache_tag }}
+          VENDOR_TAG: ${{ steps.keys.outputs.vendor_tag }}
+          WINE_MONO_TAG: ${{ steps.keys.outputs.wine_mono_tag }}
+          FONTS_TAG: ${{ steps.keys.outputs.fonts_tag }}
+          CONTRIB_TAG: ${{ steps.keys.outputs.contrib_tag }}
+        run: |
+          if ! .github/scripts/ci-cache.sh oci-login; then
+            echo "oci_available=false" >> "$GITHUB_OUTPUT"
+            echo "vendor_hit=false" >> "$GITHUB_OUTPUT"
+            echo "wine_mono_hit=false" >> "$GITHUB_OUTPUT"
+            echo "fonts_hit=false" >> "$GITHUB_OUTPUT"
+            echo "contrib_hit=false" >> "$GITHUB_OUTPUT"
+            echo "ccache_hit=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "oci_available=true" >> "$GITHUB_OUTPUT"
+          for pair in \
+            "vendor_hit:${VENDOR_TAG}" \
+            "wine_mono_hit:${WINE_MONO_TAG}" \
+            "fonts_hit:${FONTS_TAG}" \
+            "contrib_hit:${CONTRIB_TAG}" \
+            "ccache_hit:${CCACHE_TAG}"; do
+            out_name="${pair%%:*}"
+            tag="${pair#*:}"
+            if .github/scripts/ci-cache.sh oci-exists "${OCI_REPO}:${tag}"; then
+              echo "${out_name}=true" | tee -a "$GITHUB_OUTPUT"
+            else
+              echo "${out_name}=false" | tee -a "$GITHUB_OUTPUT"
+            fi
+          done
+
+  build-vendor:
+    name: Build static vendor cache
+    needs: cache-check
+    if: >-
+      needs.cache-check.outputs.oci_available == 'true' &&
+      (needs.cache-check.outputs.vendor_hit != 'true' || needs.cache-check.outputs.fonts_hit != 'true')
+    # ubuntu-26.04's Docker 29.4.2 breaks 32-bit socket calls in the SDK container:
+    # https://github.com/actions/runner-images/issues/14790
+    runs-on: ubuntu-24.04
+    env:
+      CCACHE_MAXSIZE: 4G
+      CCACHE_COMPRESS: "1"
+      CCACHE_COMPRESSLEVEL: "3"
+      CCACHE_SLOPPINESS: include_file_ctime,include_file_mtime,time_macros,pch_defines,file_macro
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+          submodules: false
+
+      - name: Cleanup disk space
+        run: |
+          chmod +x .github/scripts/ci-cache.sh
+          .github/scripts/ci-cache.sh cleanup-disk
+
+      - name: Pull SDK image, checkout vendor submodules, patch & configure
+        env:
+          STEAMRT_IMAGE: ${{ needs.cache-check.outputs.steamrt_image }}
+          VENDOR_HIT: ${{ needs.cache-check.outputs.vendor_hit }}
+          INCLUDE_FONTS: ${{ needs.cache-check.outputs.fonts_hit != 'true' && '1' || '0' }}
+        run: |
+          docker pull "$STEAMRT_IMAGE" > /tmp/docker-pull.log 2>&1 &
+          docker_pull_pid=$!
+
+          if [[ "$VENDOR_HIT" == "true" ]]; then
+            .github/scripts/ci-cache.sh submodules fonts-only
+          else
+            .github/scripts/ci-cache.sh submodules vendor
+          fi
+          if [[ "$VENDOR_HIT" != "true" && -d vklayers/low_latency_layer && -d patches/low_latency_layer ]]; then
+            shopt -s nullglob
+            for p in patches/low_latency_layer/*.patch; do
+              patch -d vklayers/low_latency_layer -Np1 < "$p"
+            done
+            shopt -u nullglob
+          fi
+          patch -Np1 -i ./.github/patches/0001-build-strip-binaries-early.patch
+          mkdir -p ./build
+
+          wait "$docker_pull_pid" || { cat /tmp/docker-pull.log; exit 1; }
+          (cd ./build && ../configure.sh --build-name=vendor-cache --container-engine=docker)
+
+      - name: Build & publish vendor-sysroot
+        if: needs.cache-check.outputs.vendor_hit != 'true'
+        working-directory: ./build
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OCI_REPO: ${{ needs.cache-check.outputs.oci_repo }}
+          VENDOR_TAG: ${{ needs.cache-check.outputs.vendor_tag }}
+        run: |
+          SOURCE_DATE_EPOCH="$(git -C .. log -1 --format=%ct)"
+          make -s -j"$(nproc)" SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" vendor-sysroot
+
+          # Pack only vendor outputs (dist/ contains only vendor files right now)
+          # and dst-<pkg>-* directories plus the build path marker.
+          pwd > .vendor-sysroot-prefix
+          shopt -s nullglob
+          vendor_pkgs="$(make -s get-vendor-pkgs)"
+          archive_paths=(dist .vendor-sysroot-prefix)
+          for pkg in $vendor_pkgs; do
+            for d in "dst-${pkg}-"*; do
+              archive_paths+=("$d")
+            done
+          done
+
+          tar -I 'zstd -T0 -3' -cf /tmp/vendor-sysroot.tar.zst "${archive_paths[@]}"
+          ls -lh /tmp/vendor-sysroot.tar.zst
+
+          ../.github/scripts/ci-cache.sh oci-login || true
+          ../.github/scripts/ci-cache.sh oci-push "${OCI_REPO}:${VENDOR_TAG}" /tmp/vendor-sysroot.tar.zst \
+            || echo "::warning::Failed to push vendor-sysroot to GHCR; main job will fall back to local build."
+          rm -f /tmp/vendor-sysroot.tar.zst
+
+      - name: Build & publish fonts
+        if: needs.cache-check.outputs.fonts_hit != 'true'
+        working-directory: ./build
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OCI_REPO: ${{ needs.cache-check.outputs.oci_repo }}
+          FONTS_TAG: ${{ needs.cache-check.outputs.fonts_tag }}
+        run: |
+          SOURCE_DATE_EPOCH="$(git -C .. log -1 --format=%ct)"
+          make -s -j"$(nproc)" SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" fonts-dist
+
+          tar -I 'zstd -T0 -3' -cf /tmp/fonts.tar.zst -C dist/files/share/fonts .
+          ls -lh /tmp/fonts.tar.zst
+
+          ../.github/scripts/ci-cache.sh oci-login || true
+          ../.github/scripts/ci-cache.sh oci-push "${OCI_REPO}:${FONTS_TAG}" /tmp/fonts.tar.zst \
+            || echo "::warning::Failed to push fonts cache to GHCR."
+          rm -f /tmp/fonts.tar.zst
+
+  build-wine-mono:
+    name: Build wine-mono overlay cache
+    needs: cache-check
+    if: >-
+      needs.cache-check.outputs.oci_available == 'true' &&
+      needs.cache-check.outputs.wine_mono_hit != 'true'
+    runs-on: ubuntu-24.04
+    env:
+      CCACHE_MAXSIZE: 4G
+      CCACHE_COMPRESS: "1"
+      CCACHE_COMPRESSLEVEL: "3"
+      CCACHE_SLOPPINESS: include_file_ctime,include_file_mtime,time_macros,pch_defines,file_macro
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+          submodules: false
+
+      - name: Cleanup disk space
+        run: |
+          chmod +x .github/scripts/ci-cache.sh
+          .github/scripts/ci-cache.sh cleanup-disk
+
+      - name: Pull SDK image, prepare wine-mono & configure
+        env:
+          STEAMRT_IMAGE: ${{ needs.cache-check.outputs.steamrt_image }}
+        run: |
+          docker pull "$STEAMRT_IMAGE" > /tmp/docker-pull.log 2>&1 &
+          docker_pull_pid=$!
+
+          bash ./patches/wine-mono/prepare.sh
+          patch -Np1 -i ./.github/patches/0001-build-strip-binaries-early.patch
+          mkdir -p ./build
+
+          wait "$docker_pull_pid" || { cat /tmp/docker-pull.log; exit 1; }
+          (cd ./build && ../configure.sh --build-name=wine-mono-cache --container-engine=docker)
+
+      - name: Build & publish wine-mono overlay
+        working-directory: ./build
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OCI_REPO: ${{ needs.cache-check.outputs.oci_repo }}
+          WINE_MONO_TAG: ${{ needs.cache-check.outputs.wine_mono_tag }}
+        run: |
+          SOURCE_DATE_EPOCH="$(git -C .. log -1 --format=%ct)"
+          make -s -j"$(nproc)" SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" wine-mono-overlay
+
+          tar -I 'zstd -T0 -3' -cf /tmp/wine-mono-overlay.tar.zst -C wine-mono-overlay .
+          ls -lh /tmp/wine-mono-overlay.tar.zst
+
+          ../.github/scripts/ci-cache.sh oci-login || true
+          ../.github/scripts/ci-cache.sh oci-push "${OCI_REPO}:${WINE_MONO_TAG}" /tmp/wine-mono-overlay.tar.zst \
+            || echo "::warning::Failed to push wine-mono overlay to GHCR; main job will fall back to local build."
+          rm -f /tmp/wine-mono-overlay.tar.zst
+
   proton:
     name: Build ${{ inputs.name }}
+    needs: [cache-check, build-vendor, build-wine-mono]
+    if: >-
+      !cancelled() &&
+      needs.cache-check.result == 'success' &&
+      (needs.build-vendor.result == 'success' || needs.build-vendor.result == 'skipped') &&
+      (needs.build-wine-mono.result == 'success' || needs.build-wine-mono.result == 'skipped')
     # ubuntu-26.04's Docker 29.4.2 breaks 32-bit socket calls in the SDK container, and wineboot with them:
     # https://github.com/actions/runner-images/issues/14790
     runs-on: ubuntu-24.04
+    env:
+      CCACHE_MAXSIZE: 8G
+      CCACHE_COMPRESS: "1"
+      CCACHE_COMPRESSLEVEL: "3"
+      CCACHE_SLOPPINESS: include_file_ctime,include_file_mtime,time_macros,pch_defines,file_macro
     steps:
-      - name: Cleanup disk space
-        uses: endersonmenezes/free-disk-space@v3
-        with:
-          remove_android: true
-          remove_dotnet: true
-          remove_haskell: true
-          remove_tool_cache: true
-          remove_codeql: true
-          remove_docker_images: true
-          remove_swap: true
-          remove_packages: |
-            azure-cli google-cloud-cli google-chrome-stable firefox microsoft-edge-stable
-            postgresql* mysql* php* temurin-* *llvm* clang* mono-devel powershell dotnet-sdk-*
-          remove_folders: |
-            /usr/share/swift /usr/share/miniconda /usr/local/lib/node_modules
-            /usr/local/share/chromium /usr/local/share/powershell /usr/local/julia*
-            /usr/local/aws-cli /usr/local/aws-sam-cli /usr/share/gradle /usr/share/az*
-            /usr/local/.ghcup
-
-      - name: Prepare host
-        run: sudo apt update && sudo apt-get install -y ccache fontforge-nox
-
-      - name: Restore cache
-        id: ccache-restore
-        uses: actions/cache/restore@v4
-        with:
-          path: ~/.ccache
-          key: ccache-proton-${{ github.run_id }}
-          restore-keys: |
-            ccache-proton
-
       - name: Checkout
         uses: actions/checkout@v6
         with:
@@ -52,32 +262,203 @@ jobs:
           fetch-tags: true
           submodules: false
 
-      - name: Patch
+      - name: Cleanup disk space
         run: |
-          git submodule update --init --filter=tree:0 --recursive
-          # apply proton-ge-custom patches
-          ./patches/protonprep-valve-staging.sh || true
-          # strip binaries at compile time to save space in the runner
-          patch -Np1 -i ./.github/patches/0001-build-strip-binaries-early.patch
-          mkdir ./build
+          chmod +x .github/scripts/ci-cache.sh
+          .github/scripts/ci-cache.sh cleanup-disk
 
-      - name: Configure
-        working-directory: ./build
+      - name: Restore cross-tag GHCR OCI caches
+        id: oci-restore
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OCI_AVAILABLE: ${{ needs.cache-check.outputs.oci_available }}
+          OCI_REPO: ${{ needs.cache-check.outputs.oci_repo }}
+          CCACHE_TAG: ${{ needs.cache-check.outputs.ccache_tag }}
+          VENDOR_TAG: ${{ needs.cache-check.outputs.vendor_tag }}
+          WINE_MONO_TAG: ${{ needs.cache-check.outputs.wine_mono_tag }}
+          FONTS_TAG: ${{ needs.cache-check.outputs.fonts_tag }}
+          CONTRIB_TAG: ${{ needs.cache-check.outputs.contrib_tag }}
         run: |
-          ../configure.sh --build-name=${{ inputs.name }} --container-engine=docker
+          mkdir -p ./build "$HOME/.ccache" ./contrib
+          vendor_restored=false
+          wine_mono_restored=false
+          fonts_restored=false
+          contrib_restored=false
+          ccache_restored=false
+
+          if [[ "$OCI_AVAILABLE" == "true" ]] && .github/scripts/ci-cache.sh oci-login; then
+            # Pull all OCI caches in parallel.
+            (.github/scripts/ci-cache.sh oci-pull-extract "${OCI_REPO}:${CCACHE_TAG}" "$HOME" && touch /tmp/hit-ccache) &
+            pid_ccache=$!
+            (.github/scripts/ci-cache.sh oci-pull-extract "${OCI_REPO}:${VENDOR_TAG}" ./build && touch /tmp/hit-vendor) &
+            pid_vendor=$!
+            (.github/scripts/ci-cache.sh oci-pull-extract "${OCI_REPO}:${WINE_MONO_TAG}" ./build/wine-mono-prebuilt && touch /tmp/hit-mono) &
+            pid_mono=$!
+            (.github/scripts/ci-cache.sh oci-pull-extract "${OCI_REPO}:${FONTS_TAG}" ./build/fonts-prebuilt && touch /tmp/hit-fonts) &
+            pid_fonts=$!
+            (.github/scripts/ci-cache.sh oci-pull-extract "${OCI_REPO}:${CONTRIB_TAG}" ./contrib && touch /tmp/hit-contrib) &
+            pid_contrib=$!
+
+            wait "$pid_ccache" || true
+            wait "$pid_vendor" || true
+            wait "$pid_mono" || true
+            wait "$pid_fonts" || true
+            wait "$pid_contrib" || true
+
+            [[ -f /tmp/hit-ccache ]] && ccache_restored=true
+            [[ -f /tmp/hit-mono && -s ./build/wine-mono-prebuilt/System.Drawing.dll ]] && wine_mono_restored=true
+            [[ -f /tmp/hit-fonts && -s ./build/fonts-prebuilt/msyh.ttf ]] && fonts_restored=true
+            [[ -f /tmp/hit-contrib ]] && contrib_restored=true
+
+            if [[ -f /tmp/hit-vendor && -f ./build/.vendor-sysroot-prefix ]]; then
+              expected_prefix="$(cd ./build && pwd)"
+              cached_prefix="$(cat ./build/.vendor-sysroot-prefix)"
+              if [[ "$cached_prefix" == "$expected_prefix" ]]; then
+                vendor_restored=true
+              else
+                echo "::warning::Vendor sysroot prefix mismatch (${cached_prefix} != ${expected_prefix}); rebuilding locally."
+                rm -rf ./build/dist ./build/dst-* ./build/.vendor-sysroot-prefix
+              fi
+            fi
+          fi
+
+          {
+            echo "ccache_restored=${ccache_restored}"
+            echo "vendor_restored=${vendor_restored}"
+            echo "wine_mono_restored=${wine_mono_restored}"
+            echo "fonts_restored=${fonts_restored}"
+            echo "contrib_restored=${contrib_restored}"
+          } | tee -a "$GITHUB_OUTPUT"
+
+      - name: Fallback restore ccache (actions/cache)
+        id: ccache-restore
+        if: steps.oci-restore.outputs.ccache_restored != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.ccache
+          key: ccache-proton-${{ github.run_id }}
+          restore-keys: |
+            ccache-proton
+
+      - name: Pull SDK image, checkout submodules, patch & configure
+        env:
+          STEAMRT_IMAGE: ${{ needs.cache-check.outputs.steamrt_image }}
+          VENDOR_RESTORED: ${{ steps.oci-restore.outputs.vendor_restored }}
+          WINE_MONO_RESTORED: ${{ steps.oci-restore.outputs.wine_mono_restored }}
+        run: |
+          docker pull "$STEAMRT_IMAGE" > /tmp/docker-pull.log 2>&1 &
+          docker_pull_pid=$!
+
+          if [[ "$VENDOR_RESTORED" == "true" ]]; then
+            .github/scripts/ci-cache.sh submodules active
+          else
+            .github/scripts/ci-cache.sh submodules full-x86_64
+          fi
+
+          # Apply proton-ge-custom patches.
+          # Skip wine-mono source prep when prebuilt overlay cache hit, and skip
+          # duplicate host autoreconf/make_requests since Make regenerates them in Docker.
+          export PROTONPREP_SKIP_WINE_AUTORECONF=1
+          if [[ "$WINE_MONO_RESTORED" == "true" ]]; then
+            export PROTONPREP_SKIP_WINEMONO=1
+          fi
+          ./patches/protonprep-valve-staging.sh || true
+
+          # Strip binaries at compile time to save space in the runner.
+          patch -Np1 -i ./.github/patches/0001-build-strip-binaries-early.patch
+          mkdir -p ./build
+
+          wait "$docker_pull_pid" || { cat /tmp/docker-pull.log; exit 1; }
+          (cd ./build && ../configure.sh --build-name=${{ inputs.name }} --container-engine=docker)
 
       - name: Make ${{ inputs.name }}
         working-directory: ./build
+        env:
+          VENDOR_RESTORED: ${{ steps.oci-restore.outputs.vendor_restored }}
+          WINE_MONO_RESTORED: ${{ steps.oci-restore.outputs.wine_mono_restored }}
+          FONTS_RESTORED: ${{ steps.oci-restore.outputs.fonts_restored }}
         run: |
-          make -j$(nproc) redist
+          SOURCE_DATE_EPOCH="$(git -C .. log -1 --format=%ct)"
+          make_args=(
+            -s
+            -j"$(nproc)"
+            "SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH}"
+          )
+          if [[ "$VENDOR_RESTORED" == "true" ]]; then
+            vendor_pkgs="$(make -s get-vendor-pkgs)"
+            make_args+=("PREBUILT_PKGS=${vendor_pkgs}")
+          fi
+          if [[ "$WINE_MONO_RESTORED" == "true" ]]; then
+            make_args+=("WINEMONO_OVERLAY_DIR=$(pwd)/wine-mono-prebuilt")
+          fi
+          if [[ "$FONTS_RESTORED" == "true" ]]; then
+            make_args+=("PREBUILT_FONTS_DIR=$(pwd)/fonts-prebuilt")
+          fi
 
-      - name: Save cache
-        id: ccache-save
-        if: always()
+          make "${make_args[@]}" redist
+          echo ":: ccache statistics:"
+          make ccache-stats || true
+
+      - name: Save cross-tag GHCR OCI caches
+        id: oci-save
+        if: always() && needs.cache-check.outputs.oci_available == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          JOB_STATUS: ${{ job.status }}
+          OCI_REPO: ${{ needs.cache-check.outputs.oci_repo }}
+          CCACHE_TAG: ${{ needs.cache-check.outputs.ccache_tag }}
+          WINE_MONO_TAG: ${{ needs.cache-check.outputs.wine_mono_tag }}
+          FONTS_TAG: ${{ needs.cache-check.outputs.fonts_tag }}
+          CONTRIB_TAG: ${{ needs.cache-check.outputs.contrib_tag }}
+          WINE_MONO_RESTORED: ${{ steps.oci-restore.outputs.wine_mono_restored }}
+          FONTS_RESTORED: ${{ steps.oci-restore.outputs.fonts_restored }}
+          CONTRIB_RESTORED: ${{ steps.oci-restore.outputs.contrib_restored }}
+        run: |
+          ccache_saved=false
+          if .github/scripts/ci-cache.sh oci-login; then
+            if [[ -d "$HOME/.ccache" ]] && [[ -n "$(ls -A "$HOME/.ccache" 2>/dev/null)" ]]; then
+              tar -I 'zstd -T0 -3' -cf /tmp/ccache.tar.zst -C "$HOME" .ccache
+              ls -lh /tmp/ccache.tar.zst
+              if .github/scripts/ci-cache.sh oci-push "${OCI_REPO}:${CCACHE_TAG}" /tmp/ccache.tar.zst; then
+                ccache_saved=true
+              else
+                echo "::warning::Failed to push ccache to GHCR."
+              fi
+              rm -f /tmp/ccache.tar.zst
+            fi
+
+            if [[ "$JOB_STATUS" == "success" && "$CONTRIB_RESTORED" != "true" && -d ./contrib ]] && [[ -n "$(ls -A ./contrib 2>/dev/null)" ]]; then
+              tar -I 'zstd -T0 -3' --exclude='wine-mono-*-src.tar.xz' -cf /tmp/contrib.tar.zst -C ./contrib .
+              ls -lh /tmp/contrib.tar.zst
+              .github/scripts/ci-cache.sh oci-push "${OCI_REPO}:${CONTRIB_TAG}" /tmp/contrib.tar.zst \
+                || echo "::warning::Failed to push contrib cache to GHCR."
+              rm -f /tmp/contrib.tar.zst
+            fi
+
+            if [[ "$JOB_STATUS" == "success" && "$FONTS_RESTORED" != "true" && -s ./build/dist/files/share/fonts/msyh.ttf ]]; then
+              tar -I 'zstd -T0 -3' -cf /tmp/fonts.tar.zst -C ./build/dist/files/share/fonts .
+              ls -lh /tmp/fonts.tar.zst
+              .github/scripts/ci-cache.sh oci-push "${OCI_REPO}:${FONTS_TAG}" /tmp/fonts.tar.zst \
+                || echo "::warning::Failed to push fonts cache to GHCR."
+              rm -f /tmp/fonts.tar.zst
+            fi
+
+            if [[ "$WINE_MONO_RESTORED" != "true" && -f ./build/wine-mono-overlay/.built ]]; then
+              tar -I 'zstd -T0 -3' -cf /tmp/wine-mono-overlay.tar.zst -C ./build/wine-mono-overlay .
+              ls -lh /tmp/wine-mono-overlay.tar.zst
+              .github/scripts/ci-cache.sh oci-push "${OCI_REPO}:${WINE_MONO_TAG}" /tmp/wine-mono-overlay.tar.zst \
+                || echo "::warning::Failed to push wine-mono overlay to GHCR."
+              rm -f /tmp/wine-mono-overlay.tar.zst
+            fi
+          fi
+          echo "ccache_saved=${ccache_saved}" >> "$GITHUB_OUTPUT"
+
+      - name: Fallback save ccache (actions/cache)
+        if: always() && steps.oci-save.outputs.ccache_saved != 'true'
         uses: actions/cache/save@v4
         with:
           path: ~/.ccache
-          key: ${{ steps.ccache-restore.outputs.cache-primary-key }}
+          key: ccache-proton-${{ github.run_id }}
 
       - name: Upload artifact ${{ inputs.name }}.tar.gz
         uses: actions/upload-artifact@v5
@@ -90,4 +471,3 @@ jobs:
         with:
           name: ${{ inputs.name }}.sha512sum
           path: ./build/${{ inputs.name }}.sha512sum
-
