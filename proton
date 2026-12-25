@@ -2850,6 +2850,13 @@ class Session:
             os.environ.setdefault("PROTON_NTFS_COMPAT", "1")
             os.environ.setdefault("WINE_NTFS_COMPAT", "1")
 
+        if "PROTON_NO_SHM_BRIDGE" in self.env and nonzero(self.env["PROTON_NO_SHM_BRIDGE"]):
+            self.env.setdefault("WINE_SHM_BRIDGE", "0")
+        elif "PROTON_SHM_BRIDGE" in self.env:
+            self.env.setdefault("WINE_SHM_BRIDGE", self.env["PROTON_SHM_BRIDGE"])
+        if "PROTON_SHM_DIR" in self.env and len(self.env["PROTON_SHM_DIR"]) > 0:
+            self.env.setdefault("WINE_SHM_DIR", self.env["PROTON_SHM_DIR"])
+
         if "HOST_LC_ALL" in self.env and len(self.env["HOST_LC_ALL"]) > 0:
             #steam sets LC_ALL=C to help some games, but Wine requires the real value
             #in order to do path conversion between win32 and host. steam sets
