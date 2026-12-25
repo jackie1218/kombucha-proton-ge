@@ -1342,9 +1342,18 @@ class Proton:
                         with open(fixups_mtime, "w") as f:
                             f.write(new_fixup_mtime + "\n")
 
+    def build_version(self):
+        """The full version string from this Proton's version file."""
+        try:
+            with open(self.version_file, "r") as f:
+                return f.readline().strip()
+        except OSError:
+            return ""
+
     def missing_default_prefix(self):
-        '''Check if the default prefix dir is missing. Returns true if missing, false if present'''
-        return not os.path.isdir(self.default_pfx_dir)
+        '''Check if the default prefix dir is missing or incomplete. Returns true if missing, false if present'''
+        return not os.path.isdir(self.default_pfx_dir) or \
+               not file_exists(os.path.join(self.default_pfx_dir, "system.reg"), follow_symlinks=True)
 
     def make_default_prefix(self):
         with self.dist_lock:
@@ -1405,6 +1414,9 @@ class CompatData:
             m = re.fullmatch(r'(?:.*-)?(\d+)\.(\d+)-(?:GE-)?(\d+)', ver) or \
                 re.fullmatch(r'GE-Proton(\d+)()-(\d+)', ver)
             if not m:
+                km = re.fullmatch(r'Kombucha-(?:GE-Custom|Proton)-12-(\d+)', ver)
+                if km:
+                    return "11", "0", km.group(1)
                 raise ValueError("unrecognized prefix version " + ver)
             return m.group(1), m.group(2) or "0", m.group(3)
 
@@ -1559,21 +1571,7 @@ class CompatData:
                     pass
                 os.sync()
 
-            stale_builtins = [self.prefix_dir + "/drive_c/windows/system32/amd_ags_x64.dll",
-                              self.prefix_dir + "/drive_c/windows/syswow64/amd_ags_x64.dll" ]
-            for builtin in stale_builtins:
-                if file_exists(builtin, follow_symlinks=False) and file_is_wine_builtin_dll(builtin):
-                    log("Removing stale builtin " + builtin)
-                    os.remove(builtin)
-
-            stale_vkd3d = [self.prefix_dir + "/drive_c/windows/system32/libvkd3d-1.dll",
-                           self.prefix_dir + "/drive_c/windows/syswow64/libvkd3d-1.dll",
-                           self.prefix_dir + "/drive_c/windows/system32/libvkd3d-shader-1.dll",
-                           self.prefix_dir + "/drive_c/windows/syswow64/libvkd3d-shader-1.dll" ]
-            for dll in stale_vkd3d:
-                if file_exists(dll, follow_symlinks=False):
-                    log("Removing stale vkd3d dll " + dll)
-                    os.remove(dll)
+            self.cleanup_stale_prefix_files()
 
         except ValueError:
             log("Prefix has an invalid version?! You may want to back up user files and delete this prefix.")
@@ -1582,6 +1580,23 @@ class CompatData:
                 pass
             os.sync()
             return
+
+    def cleanup_stale_prefix_files(self):
+        stale_builtins = [self.prefix_dir + "/drive_c/windows/system32/amd_ags_x64.dll",
+                          self.prefix_dir + "/drive_c/windows/syswow64/amd_ags_x64.dll"]
+        for builtin in stale_builtins:
+            if file_exists(builtin, follow_symlinks=False) and file_is_wine_builtin_dll(builtin):
+                log("Removing stale builtin " + builtin)
+                os.remove(builtin)
+
+        stale_vkd3d = [self.prefix_dir + "/drive_c/windows/system32/libvkd3d-1.dll",
+                       self.prefix_dir + "/drive_c/windows/syswow64/libvkd3d-1.dll",
+                       self.prefix_dir + "/drive_c/windows/system32/libvkd3d-shader-1.dll",
+                       self.prefix_dir + "/drive_c/windows/syswow64/libvkd3d-shader-1.dll"]
+        for dll in stale_vkd3d:
+            if file_exists(dll, follow_symlinks=False):
+                log("Removing stale vkd3d dll " + dll)
+                os.remove(dll)
 
     def pfx_copy(self, src, dst, dll_copy=False):
         if os.path.islink(src):
@@ -1611,9 +1626,41 @@ class CompatData:
         else:
             try_copyfile(src, dst)
 
-    def copy_pfx(self):
+    def ensure_standard_directories(self, tracked_files=None):
+        created_dirs = []
+        for rel_dir in STANDARD_PREFIX_DIRECTORIES:
+            dst_dir = self.prefix_dir.rstrip('/')
+            for component in rel_dir.split('/'):
+                dst_dir = os.path.join(dst_dir, component)
+                if not file_exists(dst_dir, follow_symlinks=True):
+                    makedirs(dst_dir)
+                    created_dirs.append(os.path.relpath(dst_dir, self.prefix_dir))
+
+        if tracked_files is not None:
+            # Track children before parents so prefix upgrades can remove them.
+            for rel_dir in reversed(created_dirs):
+                tracked_files.write(rel_dir + "/\n")
+
+    def invalidate_update_timestamp(self):
+        """Force wineboot --init to run wine.inf updates on next launch unless disabled."""
+        ts_path = os.path.join(self.prefix_dir, ".update-timestamp")
+        if not file_exists(ts_path, follow_symlinks=False):
+            return
+        try:
+            with open(ts_path, "r", encoding="utf-8", errors="replace") as f:
+                if f.read(16).startswith("disable"):
+                    return
+        except OSError:
+            pass
+        try:
+            os.unlink(ts_path)
+        except OSError as e:
+            log("Unable to invalidate prefix .update-timestamp: " + str(e))
+
+    def copy_pfx(self, fresh=True):
         ntfs_pfx = is_ntfs_path(self.prefix_dir)
-        with open(self.tracked_files_file, "w") as tracked_files:
+        tracked_mode = "w" if (fresh or not file_exists(self.tracked_files_file, follow_symlinks=True)) else "a"
+        with open(self.tracked_files_file, tracked_mode) as tracked_files:
             for src_dir, dirs, files in os.walk(g_proton.default_pfx_dir):
                 rel_dir = src_dir.replace(g_proton.default_pfx_dir, "", 1).lstrip('/')
                 if len(rel_dir) > 0:
@@ -1657,30 +1704,21 @@ class CompatData:
                         self.pfx_copy(src_file, dst_file)
                         tracked_files.write(rel_dir + file_ + "\n")
 
-            created_dirs = []
-            for rel_dir in STANDARD_PREFIX_DIRECTORIES:
-                dst_dir = self.prefix_dir.rstrip('/')
-                for component in rel_dir.split('/'):
-                    dst_dir = os.path.join(dst_dir, component)
-                    if not file_exists(dst_dir, follow_symlinks=True):
-                        makedirs(dst_dir)
-                        created_dirs.append(os.path.relpath(dst_dir, self.prefix_dir))
-
-            # Track children before parents so prefix upgrades can remove them.
-            for rel_dir in reversed(created_dirs):
-                tracked_files.write(rel_dir + "/\n")
-        # Set .update-timestamp so Wine doesn't try to update the prefix.
-        # This is needed in case the mtime of wine.inf has changed in distribution.
-        with open(os.path.join(self.prefix_dir, '.update-timestamp'), 'w') as update_timestamp:
-            mtime = int(os.stat(g_proton.wine_inf).st_mtime)
-            update_timestamp.write(str(mtime))
+            self.ensure_standard_directories(tracked_files)
+        if fresh:
+            # Set .update-timestamp so Wine doesn't try to update a brand-new prefix.
+            # This is needed in case the mtime of wine.inf has changed in distribution.
+            with open(os.path.join(self.prefix_dir, '.update-timestamp'), 'w') as update_timestamp:
+                mtime = int(os.stat(g_proton.wine_inf).st_mtime)
+                update_timestamp.write(str(mtime))
 
     def update_builtin_libs(self, dll_copy_patterns):
         dll_copy_patterns = dll_copy_patterns.split(',')
         prev_tracked_files = set()
-        with open(self.tracked_files_file, "r") as tracked_files:
-            for line in tracked_files:
-                prev_tracked_files.add(line.strip())
+        if file_exists(self.tracked_files_file, follow_symlinks=True):
+            with open(self.tracked_files_file, "r") as tracked_files:
+                for line in tracked_files:
+                    prev_tracked_files.add(line.strip())
         with open(self.tracked_files_file, "a") as tracked_files:
             for src_dir, _, files in os.walk(g_proton.default_pfx_dir):
                 rel_dir = src_dir.replace(g_proton.default_pfx_dir, "", 1).lstrip('/')
@@ -1742,7 +1780,7 @@ class CompatData:
         if replaced:
             log("Replaced " + str(replaced) + " builtin library links into another Proton install")
 
-    def create_symlink(self, lname, fname):
+    def create_symlink(self, lname, fname, force_copy=False):
         def _copy_target():
             if os.path.isdir(fname):
                 _copy_tree_no_xattr(fname, lname)
@@ -1753,6 +1791,8 @@ class CompatData:
             if file_exists(lname, follow_symlinks=False):
                 if os.path.islink(lname):
                     os.remove(lname)
+                    _copy_target()
+                elif force_copy:
                     _copy_target()
             else:
                 _copy_target()
@@ -1771,7 +1811,7 @@ class CompatData:
             except OSError:
                 _copy_target()
 
-    def create_fonts_symlinks(self):
+    def create_fonts_symlinks(self, force_copy=False):
         ALTERNATIVES = {
             ('1313860', 'arial.ttf'),    # FIFA 21
             ('1506830', 'arial.ttf'),    # FIFA 22
@@ -1787,7 +1827,7 @@ class CompatData:
                 fname = os.path.join(fonts_dir, font)
                 if (sgi, font) in ALTERNATIVES:
                     fname = os.path.join(fonts_dir, 'alt', font)
-                self.create_symlink(lname, fname)
+                self.create_symlink(lname, fname, force_copy=force_copy)
 
     def remove_prefix_file(self, path):
         path = os.path.join(self.prefix_dir, path)
@@ -1955,17 +1995,22 @@ class CompatData:
 
             self.upgrade_pfx(old_ver)
 
+            prefix_existed = file_exists(os.path.join(self.prefix_dir, "system.reg"), follow_symlinks=True)
             fresh_prefix = False
             if not file_exists(self.creation_sync_guard, follow_symlinks=False):
                 makedirs(self.prefix_dir + "/drive_c")
                 set_dir_casefold_bit(self.prefix_dir + "/drive_c")
 
-                self.copy_pfx()
-                fresh_prefix = True
-                machine_guid = self.old_machine_guid
-                if machine_guid is None:
-                    machine_guid = "\"" + str(uuid.uuid4()) + "\""
-                get_replace_reg_value(self.prefix_dir + "system.reg", "Software\\\\Microsoft\\\\Cryptography", "MachineGuid", machine_guid)
+                fresh_prefix = not prefix_existed
+                self.copy_pfx(fresh=fresh_prefix)
+                existing_guid = None
+                if prefix_existed and self.old_machine_guid is None:
+                    existing_guid = get_replace_reg_value(self.prefix_dir + "system.reg", "Software\\\\Microsoft\\\\Cryptography", "MachineGuid")
+                if existing_guid is None:
+                    machine_guid = self.old_machine_guid
+                    if machine_guid is None:
+                        machine_guid = "\"" + str(uuid.uuid4()) + "\""
+                    get_replace_reg_value(self.prefix_dir + "system.reg", "Software\\\\Microsoft\\\\Cryptography", "MachineGuid", machine_guid)
                 os.sync()
 
                 with open(self.creation_sync_guard, "w"):
@@ -2061,6 +2106,8 @@ class CompatData:
                 builtin_dll_copy,
                 str(use_nvapi),
                 str(use_dxvk_d3d8),
+                g_proton.build_version(),
+                getmtimestr(g_proton.wine_inf),
             ))
 
             # check whether any prefix config has changed
@@ -2070,12 +2117,33 @@ class CompatData:
             except IOError:
                 old_prefix_info = ""
 
+            def _proton_build_sig(info_str):
+                lines = info_str.split('\n')
+                if len(lines) < 16:
+                    return None
+                return (lines[0], lines[2], lines[7], lines[8], lines[14], lines[15])
+
+            proton_build_changed = (old_ver != CURRENT_PREFIX_VERSION) or \
+                    (_proton_build_sig(old_prefix_info) != _proton_build_sig(prefix_info))
+            updating_existing_prefix = proton_build_changed and not fresh_prefix
+
             if old_ver != CURRENT_PREFIX_VERSION or old_prefix_info != prefix_info:
+                if updating_existing_prefix:
+                    if old_ver == CURRENT_PREFIX_VERSION:
+                        log("Updating existing prefix to " + CURRENT_PREFIX_VERSION +
+                            " with " + proton_build_name() + " (" + self.base_dir + ")")
+                    self.cleanup_stale_prefix_files()
+                    with open(self.tracked_files_file, "a") as tracked_files:
+                        self.ensure_standard_directories(tracked_files)
+
                 # On a brand-new NTFS prefix, copy_pfx() already copied every builtin DLL
                 # as a writable file (no symlinks), so skip the redundant second full copy.
                 if not (fresh_prefix and ntfs_pfx):
                     # update builtin dll symlinks or copies
                     self.update_builtin_libs(builtin_dll_copy)
+
+                if updating_existing_prefix:
+                    self.invalidate_update_timestamp()
 
                 with open(self.config_info_file, "w") as f:
                     f.write(prefix_info)
@@ -2084,7 +2152,7 @@ class CompatData:
                 f.write(CURRENT_PREFIX_VERSION + "\n")
 
             #create font files symlinks
-            self.create_fonts_symlinks()
+            self.create_fonts_symlinks(force_copy=updating_existing_prefix)
 
             with open(self.tracked_files_file, "a") as tracked_files:
                 #copy steam files into place
@@ -2185,12 +2253,14 @@ class CompatData:
                     dst = "drive_c/windows/system32/" + f + ".dll"
                     if not file_exists(self.prefix_dir + dst, follow_symlinks=False):
                         tracked_files.write(dst + '\n')
-                    self.create_symlink(self.prefix_dir + dst, g_proton.arch_pe_dir("wine/icu", False) + f + ".dll")
+                    self.create_symlink(self.prefix_dir + dst, g_proton.arch_pe_dir("wine/icu", False) + f + ".dll",
+                            force_copy=updating_existing_prefix)
 
                     dst = "drive_c/windows/syswow64/" + f + ".dll"
                     if not file_exists(self.prefix_dir + dst, follow_symlinks=False):
                         tracked_files.write(dst + '\n')
-                    self.create_symlink(self.prefix_dir + dst, g_proton.arch_pe_dir("wine/icu", True) + f + ".dll")
+                    self.create_symlink(self.prefix_dir + dst, g_proton.arch_pe_dir("wine/icu", True) + f + ".dll",
+                            force_copy=updating_existing_prefix)
 
                 allow_nvidia_libs = os.path.isdir(g_proton.lib_dir + "wine/nvidia-libs")
                 disable_nvlibs32 = "nvidialibsno32" in g_session.compat_config or "wow64" in g_session.compat_config
